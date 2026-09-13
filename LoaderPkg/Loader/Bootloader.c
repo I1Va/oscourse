@@ -87,17 +87,13 @@ InitGraphics (
   EFI_STATUS                    Status;
   EFI_GRAPHICS_OUTPUT_PROTOCOL  *GraphicsOutput;
 
-  UINT32                        CurrentModeIdx;
-  UINTN                         ReferenceVerticalResolution;
-  UINTN                         ReferenceHorisontalResolution;
-  UINT32                        BestResolutionModeIdx;
+  UINT32                               CurrentModeIdx                = 0;
+  UINTN                                ReferenceVerticalResolution   = 900;
+  UINTN                                ReferenceHorisontalResolution = 1600;
+  UINT32                               BestResolutionModeIdx         = 0;
+  STATIC EFI_GRAPHICS_OUTPUT_BLT_PIXEL mBlackColour                  = {0x00, 0x00, 0x00, 0x00};
 
   ASSERT (LoaderParams != NULL);
-  
-  ReferenceVerticalResolution   = 900;
-  ReferenceHorisontalResolution = 1600;
-
-  STATIC EFI_GRAPHICS_OUTPUT_BLT_PIXEL mBlackColour = {0x00, 0x00, 0x00, 0x00};
 
   //
   // Obtain graphics output protocol.
@@ -112,7 +108,6 @@ InitGraphics (
     return Status;
   }
 
-  BestResolutionModeIdx = 0;
   for (CurrentModeIdx = 0; CurrentModeIdx < GraphicsOutput->Mode->MaxMode; ++CurrentModeIdx) {
     UINTN                                 SizeOfInfo;
     EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *Info;
