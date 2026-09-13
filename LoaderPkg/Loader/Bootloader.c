@@ -87,7 +87,15 @@ InitGraphics (
   EFI_STATUS                    Status;
   EFI_GRAPHICS_OUTPUT_PROTOCOL  *GraphicsOutput;
 
+  UINT32                        CurrentModeIdx;
+  UINTN                         ReferenceVerticalResolution;
+  UINTN                         ReferenceHorisontalResolution;
+  UINT32                        BestResolutionModeIdx;
+
   ASSERT (LoaderParams != NULL);
+  
+  ReferenceVerticalResolution   = 900;
+  ReferenceHorisontalResolution = 1600;
 
   STATIC EFI_GRAPHICS_OUTPUT_BLT_PIXEL mBlackColour = {0x00, 0x00, 0x00, 0x00};
 
@@ -104,15 +112,26 @@ InitGraphics (
     return Status;
   }
 
-  //
-  // LAB 1: Your code here.
-  //
-  // Switch to the maximum or any other resolution of your preference.
-  // Refer to Graphics Output Protocol description in UEFI spec for
-  // more details.
-  //
-  // Hint: Use QueryMode/SetMode functions.
-  //
+  BestResolutionModeIdx = 0;
+  for (CurrentModeIdx = 0; CurrentModeIdx < GraphicsOutput->Mode->MaxMode; ++CurrentModeIdx) {
+    UINTN                                 SizeOfInfo;
+    EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *Info;
+
+
+    GraphicsOutput->QueryMode(GraphicsOutput, CurrentModeIdx, &SizeOfInfo, &Info);
+    if (Info->HorizontalResolution == ReferenceHorisontalResolution && Info->VerticalResolution == ReferenceVerticalResolution) {
+      BestResolutionModeIdx = CurrentModeIdx;
+    }
+
+    DEBUG((DEBUG_INFO, "JOS: mode %u: %ux%u\n", CurrentModeIdx, Info->HorizontalResolution, Info->VerticalResolution));
+    FreePool(Info);
+  }
+
+
+  GraphicsOutput->SetMode (
+    GraphicsOutput,
+    BestResolutionModeIdx
+    );
 
   //
   // Fill screen with black.
@@ -987,15 +1006,15 @@ UefiMain (
   UINTN              EntryPoint;
   VOID               *GateData;
 
-#if 1 ///< Uncomment to await debugging
-  volatile BOOLEAN   Connected;
-  DEBUG ((DEBUG_INFO, "JOS: Awaiting debugger connection\n"));
+// #if 1 ///< Uncomment to await debugging
+//   volatile BOOLEAN   Connected;
+//   DEBUG ((DEBUG_INFO, "JOS: Awaiting debugger connection\n"));
 
-  Connected = FALSE;
-  while (!Connected) {
-    ;
-  }
-#endif
+//   Connected = FALSE;
+//   while (!Connected) {
+//     ;
+//   }
+// #endif
 
   Status = gRT->GetTime (&Now, NULL);
   if (EFI_ERROR (Status)) {
