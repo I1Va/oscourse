@@ -110,12 +110,31 @@ InitGraphics (
     return Status;
   }
 
+  if (GraphicsOutput->Mode == NULL) {
+    Status = GraphicsOutput->SetMode (
+      GraphicsOutput,
+      0
+      );
+    if (EFI_ERROR (Status)) {
+      DEBUG ((DEBUG_ERROR, "JOS: GOP SetMode 0 failed - %r\n", Status));
+      return Status;
+    }
+  }
+  if (GraphicsOutput->Mode == NULL) { 
+    DEBUG ((DEBUG_ERROR, "JOS: GOP protocol found, but no video devices exist - %r\n", Status));
+    return EFI_NOT_FOUND;
+  }
+
   for (CurrentModeIdx = 0; CurrentModeIdx < GraphicsOutput->Mode->MaxMode; ++CurrentModeIdx) {
     UINTN                                 SizeOfInfo;
     EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *Info;
 
+    Status = GraphicsOutput->QueryMode(GraphicsOutput, CurrentModeIdx, &SizeOfInfo, &Info); // 
+    if (EFI_ERROR (Status)) {
+      DEBUG ((DEBUG_ERROR, "JOS: GOP QueryMode failed - %r\n", Status));
+      return Status;
+    }
 
-    GraphicsOutput->QueryMode(GraphicsOutput, CurrentModeIdx, &SizeOfInfo, &Info);
     if (Info->HorizontalResolution == ReferenceHorisontalResolution && Info->VerticalResolution == ReferenceVerticalResolution) {
       BestResolutionModeIdx    = CurrentModeIdx;
       BestVerticalResolution   = Info->VerticalResolution;
@@ -126,16 +145,19 @@ InitGraphics (
 
   DEBUG((DEBUG_INFO, "JOS: graphics mode %u: %ux%u\n", BestResolutionModeIdx, BestHorisontalResolution, BestVerticalResolution));
 
-
-  GraphicsOutput->SetMode (
+  Status = GraphicsOutput->SetMode (
     GraphicsOutput,
     BestResolutionModeIdx
     );
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "JOS: GOP SetMode failed - %r\n", Status));
+    return Status;
+  }
 
   //
   // Fill screen with black.
   //
-  GraphicsOutput->Blt (
+  Status = GraphicsOutput->Blt (
     GraphicsOutput,
     &mBlackColour,
     EfiBltVideoFill,
@@ -147,6 +169,12 @@ InitGraphics (
     GraphicsOutput->Mode->Info->VerticalResolution,
     0
     );
+
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "JOS: GOP Blt failed - %r\n", Status));
+    return Status;
+  }
+
 
   //
   // Fill GPU properties.
