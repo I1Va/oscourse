@@ -96,6 +96,7 @@ ASM_PFX(CallKernelThroughGateAsm):
     and eax, 0x7fffffff
     mov cr0, eax
 
+    ; <---- cli last chance
     ; 2. Switch to our GDT that supports 64-bit mode and update CS to LINEAR_CODE_SEL.
     lgdt [GDT_DESCRIPTOR]
     jmp LINEAR_CODE_SEL:AsmWithOurGdt

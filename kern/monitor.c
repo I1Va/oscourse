@@ -61,6 +61,23 @@ mon_kerninfo(int argc, char **argv, struct Trapframe *tf) {
 
 int
 mon_backtrace(int argc, char **argv, struct Trapframe *tf) {
+    cprintf("Stack backtrace:\n");
+    
+    uint64_t current_rbp = read_rbp();
+    while (current_rbp != 0) {
+        uint64_t current_rip = *((uint64_t *) (current_rbp + 8));
+        cprintf("rbp %016lx  rip %016lx\n", current_rbp, current_rip);
+        struct Ripdebuginfo info;
+        if (debuginfo_rip(current_rip, &info) == 0) {
+            cprintf("         %s:%d: %.*s+%ld\n",
+                    info.rip_file, info.rip_line,
+                    info.rip_fn_namelen, info.rip_fn_name,
+                    (long)(current_rip - info.rip_fn_addr));
+        }
+        
+        current_rbp = *((uint64_t *) (current_rbp));
+    }
+
     // LAB 2: Your code here
 
     return 0;
