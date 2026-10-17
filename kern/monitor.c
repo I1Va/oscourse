@@ -20,6 +20,7 @@
 int mon_help(int argc, char **argv, struct Trapframe *tf);
 int mon_kerninfo(int argc, char **argv, struct Trapframe *tf);
 int mon_backtrace(int argc, char **argv, struct Trapframe *tf);
+int mon_chatgpt(int argc, char **argv, struct Trapframe *tf);
 
 struct Command {
     const char *name;
@@ -32,6 +33,7 @@ static struct Command commands[] = {
         {"help", "Display this list of commands", mon_help},
         {"kerninfo", "Display information about the kernel", mon_kerninfo},
         {"backtrace", "Print stack backtrace", mon_backtrace},
+        {"chatgpt", "Launch chatgpt AI assistant", mon_chatgpt},
 };
 #define NCOMMANDS (sizeof(commands) / sizeof(commands[0]))
 
@@ -60,10 +62,33 @@ mon_kerninfo(int argc, char **argv, struct Trapframe *tf) {
 
 int
 mon_backtrace(int argc, char **argv, struct Trapframe *tf) {
+    cprintf("Stack backtrace:\n");
+    
+    uint64_t current_rbp = read_rbp();
+    while (current_rbp != 0) {
+        uint64_t current_rip = *((uint64_t *) (current_rbp + 8));
+        cprintf("rbp %016lx  rip %016lx\n", current_rbp, current_rip);
+        struct Ripdebuginfo info;
+        if (debuginfo_rip(current_rip, &info) == 0) {
+            cprintf("         %s:%d: %.*s+%ld\n",
+                    info.rip_file, info.rip_line,
+                    info.rip_fn_namelen, info.rip_fn_name,
+                    (long)(current_rip - info.rip_fn_addr));
+        }
+        
+        current_rbp = *((uint64_t *) (current_rbp));
+    }
+
     // LAB 2: Your code here
 
     return 0;
 }
+
+int mon_chatgpt(int argc, char **argv, struct Trapframe *tf) {
+    cprintf("What is on your mind today?\n");
+    return 0;
+}
+
 
 /* Kernel monitor command interpreter */
 

@@ -87,9 +87,15 @@ InitGraphics (
   EFI_STATUS                    Status;
   EFI_GRAPHICS_OUTPUT_PROTOCOL  *GraphicsOutput;
 
-  ASSERT (LoaderParams != NULL);
+  UINT32                               CurrentModeIdx                = 0;
+  UINTN                                ReferenceVerticalResolution   = 900;
+  UINTN                                ReferenceHorisontalResolution = 1600;
+  UINT32                               BestResolutionModeIdx         = 0;
+  UINTN                                BestVerticalResolution        = 0;
+  UINTN                                BestHorisontalResolution      = 0;
+  STATIC EFI_GRAPHICS_OUTPUT_BLT_PIXEL mBlackColour                  = {0x00, 0x00, 0x00, 0x00};
 
-  STATIC EFI_GRAPHICS_OUTPUT_BLT_PIXEL mBlackColour = {0x00, 0x00, 0x00, 0x00};
+  ASSERT (LoaderParams != NULL);
 
   //
   // Obtain graphics output protocol.
@@ -104,20 +110,54 @@ InitGraphics (
     return Status;
   }
 
-  //
-  // LAB 1: Your code here.
-  //
-  // Switch to the maximum or any other resolution of your preference.
-  // Refer to Graphics Output Protocol description in UEFI spec for
-  // more details.
-  //
-  // Hint: Use QueryMode/SetMode functions.
-  //
+  if (GraphicsOutput->Mode == NULL) {
+    Status = GraphicsOutput->SetMode (
+      GraphicsOutput,
+      0
+      );
+    if (EFI_ERROR (Status)) {
+      DEBUG ((DEBUG_ERROR, "JOS: GOP SetMode 0 failed - %r\n", Status));
+      return Status;
+    }
+  }
+  if (GraphicsOutput->Mode == NULL) { 
+    DEBUG ((DEBUG_ERROR, "JOS: GOP protocol found, but no video devices exist - %r\n", Status));
+    return EFI_NOT_FOUND;
+  }
+
+  for (CurrentModeIdx = 0; CurrentModeIdx < GraphicsOutput->Mode->MaxMode; ++CurrentModeIdx) {
+    UINTN                                 SizeOfInfo;
+    EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *Info;
+
+    Status = GraphicsOutput->QueryMode(GraphicsOutput, CurrentModeIdx, &SizeOfInfo, &Info); // 
+    if (EFI_ERROR (Status)) {
+      DEBUG ((DEBUG_ERROR, "JOS: GOP QueryMode failed - %r\n", Status));
+      return Status;
+    }
+
+    if (Info->HorizontalResolution == ReferenceHorisontalResolution && Info->VerticalResolution == ReferenceVerticalResolution) {
+      BestResolutionModeIdx    = CurrentModeIdx;
+      BestVerticalResolution   = Info->VerticalResolution;
+      BestHorisontalResolution = Info->HorizontalResolution;
+    }
+    FreePool(Info);
+  }
+
+  DEBUG((DEBUG_INFO, "JOS: graphics mode %u: %ux%u\n", BestResolutionModeIdx, BestHorisontalResolution, BestVerticalResolution));
+
+  Status = GraphicsOutput->SetMode (
+    GraphicsOutput,
+    BestResolutionModeIdx
+    );
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "JOS: GOP SetMode failed - %r\n", Status));
+    return Status;
+  }
 
   //
   // Fill screen with black.
   //
-  GraphicsOutput->Blt (
+  Status = GraphicsOutput->Blt (
     GraphicsOutput,
     &mBlackColour,
     EfiBltVideoFill,
@@ -129,6 +169,12 @@ InitGraphics (
     GraphicsOutput->Mode->Info->VerticalResolution,
     0
     );
+
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "JOS: GOP Blt failed - %r\n", Status));
+    return Status;
+  }
+
 
   //
   // Fill GPU properties.
@@ -262,21 +308,13 @@ GetKernelFile (
   EFI_FILE_PROTOCOL                *CurrentDriveRoot;
   EFI_FILE_PROTOCOL                *KernelFile;
 
-  //
-  // set Status to suppress incorrect compiler/analyzer warnings
-  //
-  Status  = EFI_UNSUPPORTED;
-
   ASSERT (FileProtocol != NULL);
 
-  //
-  // Use gBS->HandleProtocol() to find loaded image protocol
-  // (use gEfiLoadedImageProtocolGuid) from gImageHandle to
-  // get loader's containing device.
-  //
-  // LAB 1: Your code here
-  (void)LoadedImage;
-
+  Status = gBS->HandleProtocol (
+    gImageHandle,
+    &gEfiLoadedImageProtocolGuid,
+    (VOID **) &LoadedImage
+    );
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "JOS: Cannot find LoadedImage protocol - %r\n", Status));
     return Status;
@@ -287,40 +325,44 @@ GetKernelFile (
     return EFI_UNSUPPORTED;
   }
 
-  //
-  // Use gBS->HandleProtocol() to find file system protocol
-  // (use gEfiSimpleFileSystemProtocolGuid) from LoadedImage->DeviceHandle
-  // to read the kernel from it later.
-  //
-  // LAB 1: Your code here
-  (void)FileSystem;
-
+  Status = gBS->HandleProtocol (
+    LoadedImage->DeviceHandle,
+    &gEfiSimpleFileSystemProtocolGuid,
+    (VOID **) &FileSystem
+    );
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "JOS: Cannot find own FileSystem protocol - %r\n", Status));
     return Status;
   }
 
-  //
-  // Use FileSystem->OpenVolume() to open root directory, in which kernel is stored
-  // NOTE: Don't forget to Use ->Close after you've done using it.
-  //
-  // LAB 1: Your code here
-  (void)CurrentDriveRoot;
-
+  Status = FileSystem->OpenVolume (
+    FileSystem,
+    &CurrentDriveRoot
+    );
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "JOS: Cannot access own file system - %r\n", Status));
     return Status;
   }
 
-  //
-  // Use ->Open to open kernel file located at KERNEL_PATH
-  // for reading (as EFI_FILE_MODE_READ)
-  //
-  // LAB 1: Your code here
-  KernelFile = NULL;
-
+  Status = CurrentDriveRoot->Open (
+    CurrentDriveRoot,
+    &KernelFile,
+    KERNEL_PATH,
+    EFI_FILE_MODE_READ,
+    0
+    );
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "JOS: Cannot access own file system - %r\n", Status));
+    return Status;
+  }
+
+  Status = CurrentDriveRoot->Close(CurrentDriveRoot);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "JOS: Cannot close CurrentDriveRoot. KernelFile closing - %r\n", Status));
+    Status = KernelFile->Close(KernelFile);
+    if (EFI_ERROR (Status)) {
+      DEBUG ((DEBUG_ERROR, "JOS: Cannot close KernelFile - %r\n", Status));
+    }
     return Status;
   }
 
@@ -987,15 +1029,15 @@ UefiMain (
   UINTN              EntryPoint;
   VOID               *GateData;
 
-#if 1 ///< Uncomment to await debugging
-  volatile BOOLEAN   Connected;
-  DEBUG ((DEBUG_INFO, "JOS: Awaiting debugger connection\n"));
+// #if 1 ///< Uncomment to await debugging
+//   volatile BOOLEAN   Connected;
+//   DEBUG ((DEBUG_INFO, "JOS: Awaiting debugger connection\n"));
 
-  Connected = FALSE;
-  while (!Connected) {
-    ;
-  }
-#endif
+//   Connected = FALSE;
+//   while (!Connected) {
+//     ;
+//   }
+// #endif
 
   Status = gRT->GetTime (&Now, NULL);
   if (EFI_ERROR (Status)) {
