@@ -85,9 +85,15 @@ envid2env(envid_t envid, struct Env **env_store, bool need_check_perm) {
  */
 void
 env_init(void) {
+    if (envs == NULL)
+        panic("envs == NULL");
 
-    /* Set up envs array */
-
+    for (int64_t i = NENV - 1; i >= 0; i--) {
+        envs[i].env_id = 0;
+        env_free_list = &envs[i];
+        envs[i].env_link = (i != NENV - 1) ? &envs[i + 1] : NULL;
+        envs[i].env_status = ENV_FREE;
+    }
     // LAB 3: Your code here
 }
 
