@@ -94,6 +94,12 @@ env_init(void) {
         envs[i].env_link = (i != NENV - 1) ? &envs[i + 1] : NULL;
         envs[i].env_status = ENV_FREE;
     }
+
+    // !!!!!!!!
+    // TODO: add `Настраивает оборудование для сегментации с отдельными сегментами для уровня привилегий 0 (ядро) и 3 (пользователь).`
+
+
+
     // LAB 3: Your code here
 }
 
@@ -108,7 +114,6 @@ env_init(void) {
  */
 int
 env_alloc(struct Env **newenv_store, envid_t parent_id, enum EnvType type) {
-
     struct Env *env;
     if (!(env = env_free_list))
         return -E_NO_FREE_ENV;
@@ -152,6 +157,7 @@ env_alloc(struct Env **newenv_store, envid_t parent_id, enum EnvType type) {
 
     // LAB 3: Your code here:
     // static uintptr_t stack_top = 0x2000000;
+    // env->env_tf.tf_rsp = stack_top;
 #else
     env->env_tf.tf_ds = GD_UD | 3;
     env->env_tf.tf_es = GD_UD | 3;
@@ -224,6 +230,37 @@ bind_functions(struct Env *env, uint8_t *binary, size_t size, uintptr_t image_st
  *   What?  (See env_run() and env_pop_tf() below.) */
 static int
 load_icode(struct Env *env, uint8_t *binary, size_t size) {
+    // contract:
+    // - `binary` MUST be a valid virtual address from the current page table
+    // - `binary`'s elf file PT_LAOD segments 
+    //    MUST have valid virtual address from the current page table
+    // - `binary`'s elf file stack 
+    //    MUST have valid virtual address from the current page table
+    
+
+    // load_icode main function - prepare env binary, 
+    // it does not care, is env status set correctly  
+    if (binary == NULL) return -E_INVALID_EXE;
+
+    
+    struct Elf *elf_header = (struct Elf *) binary;
+    // check ELF header fields
+    if (elf_header->e_magic != ELF_MAGIC) 
+        return -E_INVALID_EXE;
+    if (elf_header->e_phentsize != sizeof (struct Proghdr)) 
+        return -E_INVALID_EXE;
+
+    struct Proghdr *program_headers = (struct Proghdr *) (binary + elf_header->e_phoff);
+    for (uint64_t i = 0; i < elf_header->e_phnum; ++i) {
+        struct Proghdr *ph = program_headers + i;
+        if (ph->p_type == PT_LOAD &&
+            ph->p_filesz > 0) {
+                memcpy((void *)ph->p_va, binary + ph->p_offset, ph->p_filesz);
+                memset((void *)(ph->p_va + ph->p_filesz), 0, ph->p_memsz - ph->p_filesz);          
+        }
+    }
+    env->binary = binary;
+    env->env_tf.tf_rip = elf_header->e_entry;
     // LAB 3: Your code here
 
     return 0;
@@ -238,6 +275,14 @@ load_icode(struct Env *env, uint8_t *binary, size_t size) {
 void
 env_create(uint8_t *binary, size_t size, enum EnvType type) {
     // LAB 3: Your code here
+    struct Env *newenv;
+    int env_alloc_res = env_alloc(&newenv, 0, type);
+    if (env_alloc_res < 0) 
+        panic("env_create: env_alloc failed: %i", env_alloc_res);
+    
+    int load_icode_res = load_icode(newenv, binary, size);
+    if (load_icode_res < 0) 
+        panic("env_create: load_icode failed: %i", load_icode_res);
 }
 
 
@@ -348,14 +393,21 @@ _Noreturn void
 env_run(struct Env *env) {
     assert(env);
 
+    if (curenv && curenv->env_status == ENV_RUNNING)
+        curenv->env_status = ENV_RUNNABLE;
+
+    env->env_status = ENV_RUNNING;
+    ++env->env_runs;
+
     if (trace_envs_more) {
         const char *state[] = {"FREE", "DYING", "RUNNABLE", "RUNNING", "NOT_RUNNABLE"};
         if (curenv) cprintf("[%08X] env stopped: %s\n", curenv->env_id, state[curenv->env_status]);
         cprintf("[%08X] env started: %s\n", env->env_id, state[env->env_status]);
     }
 
+    curenv = env;
+    env_pop_tf(&curenv->env_tf);
     // LAB 3: Your code here
-
     while (1)
         ;
 }
