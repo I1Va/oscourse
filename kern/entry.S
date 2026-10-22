@@ -71,6 +71,15 @@ sys_yield:
 
 # LAB 3: Your code here:
 
+.globl sys_exit
+.type  sys_exit, @function
+sys_exit:
+# terminate stack, backtrace
+    leaq bootstacktop(%rip), %rsp
+    xor %ebp, %ebp
+    call csys_exit
+    jmp .
+
 #endif
 
 

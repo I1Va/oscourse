@@ -91,7 +91,26 @@ find_function(const char *const fname) {
      * It may also be useful to look to kernel symbol table for symbols defined
      * in assembly. */
 
-    // LAB 3: Your code here:
+    
+    struct Dwarf_Addrs addrs;
+    load_kernel_dwarf_info(&addrs);
+
+    uintptr_t offset = 0;
+    if (!address_by_fname(&addrs, fname, &offset) && offset) return offset;
+
+    /* Functions written in assembly (sys_yield, sys_exit) have no DWARF
+     * info at all, so fall back to the kernel symbol table. */
+    const struct Elf64_Sym *sym = (const struct Elf64_Sym *)uefi_lp->SymbolTableStart;
+    const struct Elf64_Sym *sym_end = (const struct Elf64_Sym *)uefi_lp->SymbolTableEnd;
+    const char *strtab = (const char *)uefi_lp->StringTableStart;
+    const char *strtab_end = (const char *)uefi_lp->StringTableEnd;
+
+    for (; sym < sym_end; sym++) {
+        if (ELF64_ST_TYPE(sym->st_info) != STT_FUNC) continue;
+        const char *name = strtab + sym->st_name;
+        if (name >= strtab_end) continue;
+        if (!strcmp(name, fname)) return sym->st_value;
+    }
 
     return 0;
 }

@@ -156,8 +156,8 @@ env_alloc(struct Env **newenv_store, envid_t parent_id, enum EnvType type) {
     env->env_tf.tf_cs = GD_KT;
 
     // LAB 3: Your code here:
-    // static uintptr_t stack_top = 0x2000000;
-    // env->env_tf.tf_rsp = stack_top;
+    static uintptr_t stack_top = 0x2000000;
+    env->env_tf.tf_rsp = stack_top - PROG_STACK_SIZE * ENVX(env->env_id);
 #else
     env->env_tf.tf_ds = GD_UD | 3;
     env->env_tf.tf_es = GD_UD | 3;
@@ -184,6 +184,36 @@ bind_functions(struct Env *env, uint8_t *binary, size_t size, uintptr_t image_st
     // LAB 3: Your code here:
 
     /* NOTE: find_function from kdebug.c should be used */
+
+
+    struct Elf *eh = (struct Elf *) binary;
+    struct Secthdr *sh = (struct Secthdr *)((uint8_t *)binary + eh->e_shoff);
+    
+    for (int i = 0; i < eh->e_shnum; ++i) {
+        if (sh[i].sh_type != ELF_SHT_SYMTAB)
+            continue;
+        struct Elf64_Sym   *syms    = (struct Elf64_Sym *)((uint8_t *)binary + sh[i].sh_offset);
+        size_t              nsyms   = sh[i].sh_size / sh[i].sh_entsize;
+        char               *strtab  = (char *)binary + sh[sh[i].sh_link].sh_offset;
+        for (size_t sym_idx = 0; sym_idx < nsyms; ++sym_idx) {
+            struct Elf64_Sym *sym = &syms[sym_idx];
+
+    
+            if (ELF64_ST_TYPE(sym->st_info) != STT_OBJECT) continue;
+            if (ELF64_ST_BIND(sym->st_info) != STB_GLOBAL) continue;
+            if (sym->st_size != sizeof(uintptr_t)) continue;
+
+            const char *name = strtab + sym->st_name; // NUL-terminated string
+
+            uintptr_t kaddr = find_function(name);
+            if (!kaddr) continue;
+
+            if (sym->st_value < image_start) continue;
+            if (sym->st_value + sizeof(uintptr_t) > image_end) continue;
+
+            *(uintptr_t *)sym->st_value = kaddr;
+        }
+    }
 
     return 0;
 }
@@ -250,20 +280,28 @@ load_icode(struct Env *env, uint8_t *binary, size_t size) {
     if (elf_header->e_phentsize != sizeof (struct Proghdr)) 
         return -E_INVALID_EXE;
 
+    /* Span of the loaded image, used to bound the bindings below */
+    uintptr_t image_start = ~(uintptr_t)0, image_end = 0;
+
     struct Proghdr *program_headers = (struct Proghdr *) (binary + elf_header->e_phoff);
     for (uint64_t i = 0; i < elf_header->e_phnum; ++i) {
         struct Proghdr *ph = program_headers + i;
-        if (ph->p_type == PT_LOAD &&
-            ph->p_filesz > 0) {
-                memcpy((void *)ph->p_va, binary + ph->p_offset, ph->p_filesz);
-                memset((void *)(ph->p_va + ph->p_filesz), 0, ph->p_memsz - ph->p_filesz);          
+        if (!(ph->p_filesz <= ph->p_memsz))
+            return -E_INVALID_EXE;
+        if (ph->p_type == ELF_PROG_LOAD) {
+            memcpy((void *)ph->p_va, binary + ph->p_offset, ph->p_filesz);
+            memset((void *)(ph->p_va + ph->p_filesz), 0, ph->p_memsz - ph->p_filesz);
+
+            if (ph->p_va < image_start) image_start = ph->p_va;
+            if (ph->p_va + ph->p_memsz > image_end) image_end = ph->p_va + ph->p_memsz;
         }
     }
+    if (image_start >= image_end) return -E_INVALID_EXE;
+
     env->binary = binary;
     env->env_tf.tf_rip = elf_header->e_entry;
-    // LAB 3: Your code here
 
-    return 0;
+    return bind_functions(env, binary, size, image_start, image_end);
 }
 
 /* Allocates a new env with env_alloc, loads the named elf
@@ -309,6 +347,9 @@ env_destroy(struct Env *env) {
     /* If env is currently running on other CPUs, we change its state to
      * ENV_DYING. A zombie environment will be freed the next time
      * it traps to the kernel. */
+
+    env_free(env);
+    if (env == curenv) sched_yield();
 
     // LAB 3: Your code here
 }
@@ -393,17 +434,16 @@ _Noreturn void
 env_run(struct Env *env) {
     assert(env);
 
-    if (curenv && curenv->env_status == ENV_RUNNING)
-        curenv->env_status = ENV_RUNNABLE;
-
-    env->env_status = ENV_RUNNING;
-    ++env->env_runs;
-
     if (trace_envs_more) {
         const char *state[] = {"FREE", "DYING", "RUNNABLE", "RUNNING", "NOT_RUNNABLE"};
         if (curenv) cprintf("[%08X] env stopped: %s\n", curenv->env_id, state[curenv->env_status]);
         cprintf("[%08X] env started: %s\n", env->env_id, state[env->env_status]);
     }
+    
+    if (curenv && curenv->env_status == ENV_RUNNING)
+        curenv->env_status = ENV_RUNNABLE;
+    env->env_status = ENV_RUNNING;
+    ++env->env_runs;
 
     curenv = env;
     env_pop_tf(&curenv->env_tf);

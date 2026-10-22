@@ -10,6 +10,7 @@ _Noreturn void sched_halt(void);
 /* Choose a user environment to run and run it */
 _Noreturn void
 sched_yield(void) {
+    assert(envs);
     /* Implement simple round-robin scheduling.
      *
      * Search through 'envs' for an ENV_RUNNABLE environment in
@@ -25,8 +26,14 @@ sched_yield(void) {
      * below to halt the cpu */
 
     // LAB 3: Your code here:
-    env_run(&envs[0]);
-
+    size_t start = curenv ? ENVX(curenv->env_id + 1) : 0;
+    for (size_t i = 0; i < NENV; ++i) {
+        struct Env *env = &envs[ENVX(start + i)];
+        if (env->env_status == ENV_RUNNABLE || (env == curenv && env->env_status == ENV_RUNNING)) {
+            env_run(env);
+        }
+    }
+    
     cprintf("Halt\n");
 
     /* No runnable environments,
