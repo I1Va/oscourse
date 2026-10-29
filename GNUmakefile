@@ -146,7 +146,15 @@ else
 # Only optimize to -O1 to discourage inlining, which complicates backtraces.
 CFLAGS += -O1
 endif
-CFLAGS += -ffreestanding -fno-omit-frame-pointer -mno-red-zone
+
+FRAME_POINTER ?= 1
+ifeq ($(FRAME_POINTER),1)
+CFLAGS += -fno-omit-frame-pointer -DKERN_FRAME_POINTER=1
+else
+CFLAGS += -fomit-frame-pointer
+endif
+
+CFLAGS += -ffreestanding -mno-red-zone
 CFLAGS += -Wall -Wformat=2 -Wno-unused-function -Werror -g -gpubnames -gdwarf-4
 
 # Add -fno-stack-protector if the option exists.
