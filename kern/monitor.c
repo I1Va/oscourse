@@ -103,7 +103,14 @@ mon_dumpcmos(int argc, char **argv, struct Trapframe *tf) {
     // Make sure you understand the values read.
     // Hint: Use cmos_read8()/cmos_write8() functions.
     // LAB 4: Your code here
-
+    for (int i = 0; i < CMOS_SIZE; i++) {        
+        if (i % 16 == 0)
+            cprintf("%02X:", i);
+        cprintf(" %02X", cmos_read8(i));
+        if (i % 16 == 15)
+            cprintf("\n");
+    }
+    cprintf("\n");
     return 0;
 }
 
