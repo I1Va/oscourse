@@ -59,8 +59,11 @@ rtc_timer_pic_handle(void) {
 
 void
 rtc_timer_init(void) {    
+    uint8_t reg_a = cmos_read8(RTC_AREG);
+    cmos_write8(RTC_AREG, (reg_a & 0xF0) | 0x0F);   // RS = 15 -> 2 Hz
+
     uint8_t reg_b = cmos_read8(RTC_BREG);
-    cmos_write8(RTC_BREG, reg_b | RTC_PIE);    
+    cmos_write8(RTC_BREG, reg_b | RTC_PIE);
 }
 
 uint8_t
