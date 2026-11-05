@@ -95,7 +95,10 @@ trapname(int trapno) {
 void
 trap_init(void) {
     // LAB 4: Your code here
+    extern void clock_thdlr(void);   // метка из trapentry.S
 
+    SETGATE(idt[IRQ_OFFSET + IRQ_CLOCK], 0, GD_KT, (uint64_t)&clock_thdlr, 0);
+    
     /* Per-CPU setup */
     trap_init_percpu();
 }
