@@ -57,14 +57,13 @@ rtc_timer_pic_handle(void) {
 }
 
 void
-rtc_timer_init(void) {
-    // LAB 4: Your code here
-    // (use cmos_read8()/cmos_write8())
+rtc_timer_init(void) {    
+    uint8_t reg_b = cmos_read8(RTC_BREG);
+    cmos_write8(RTC_BREG, reg_b | RTC_PIE);    
 }
 
 uint8_t
 rtc_check_status(void) {
     // LAB 4: Your code here
-    // (use cmos_read8())
-    return 0;
+    return cmos_read8(RTC_CREG);
 }
