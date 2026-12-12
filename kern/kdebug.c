@@ -60,14 +60,10 @@ debuginfo_rip(uintptr_t addr, struct Ripdebuginfo *info) {
     res = file_name_by_info(&addrs, offset, &tmp_buf, &line_offset);
     if (res < 0) goto error;
     strncpy(info->rip_file, tmp_buf, sizeof(info->rip_file));
-
-    /* Find line number corresponding to given address.
-     * Hint: note that we need the address of `call` instruction, but rip holds
-     * address of the next instruction, so we should substract 5 from it.
-     * Hint: use line_for_address from kern/dwarf_lines.c */
-
-    // LAB 2: Your res here:
-
+    
+    res = line_for_address(&addrs, addr - CALL_INSN_LEN, line_offset, &info->rip_line);
+    if (res < 0) goto error;
+  
     /* Find function name corresponding to given address.
      * Hint: note that we need the address of `call` instruction, but rip holds
      * address of the next instruction, so we should substract CALL_INSN_LEN from it.
@@ -76,6 +72,12 @@ debuginfo_rip(uintptr_t addr, struct Ripdebuginfo *info) {
      * string returned by function_by_info will always be */
 
     // LAB 2: Your res here:
+    function_by_info(&addrs, addr - CALL_INSN_LEN, offset, &tmp_buf, &info->rip_fn_addr);
+    if (res < 0) goto error;
+
+    strncpy(info->rip_fn_name, tmp_buf, sizeof(info->rip_fn_name) - 1);
+    info->rip_fn_name[sizeof(info->rip_fn_name) - 1] = '\0';
+    info->rip_fn_namelen = strlen(info->rip_fn_name);
 
 error:
     return res;
@@ -89,7 +91,26 @@ find_function(const char *const fname) {
      * It may also be useful to look to kernel symbol table for symbols defined
      * in assembly. */
 
-    // LAB 3: Your code here:
+    
+    struct Dwarf_Addrs addrs;
+    load_kernel_dwarf_info(&addrs);
+
+    uintptr_t offset = 0;
+    if (!address_by_fname(&addrs, fname, &offset) && offset) return offset;
+
+    /* Functions written in assembly (sys_yield, sys_exit) have no DWARF
+     * info at all, so fall back to the kernel symbol table. */
+    const struct Elf64_Sym *sym = (const struct Elf64_Sym *)uefi_lp->SymbolTableStart;
+    const struct Elf64_Sym *sym_end = (const struct Elf64_Sym *)uefi_lp->SymbolTableEnd;
+    const char *strtab = (const char *)uefi_lp->StringTableStart;
+    const char *strtab_end = (const char *)uefi_lp->StringTableEnd;
+
+    for (; sym < sym_end; sym++) {
+        if (ELF64_ST_TYPE(sym->st_info) != STT_FUNC) continue;
+        const char *name = strtab + sym->st_name;
+        if (name >= strtab_end) continue;
+        if (!strcmp(name, fname)) return sym->st_value;
+    }
 
     return 0;
 }

@@ -10,6 +10,7 @@
 
 .globl entry
 entry:
+    cli 
     # Set up kernel stack
     leaq bootstacktop(%rip),%rsp
     xor %ebp, %ebp
@@ -65,11 +66,22 @@ save_trapframe:
 .globl sys_yield
 .type  sys_yield, @function
 sys_yield:
+    cli
     call save_trapframe_syscall
     call csys_yield
     jmp .
 
 # LAB 3: Your code here:
+
+.globl sys_exit
+.type  sys_exit, @function
+sys_exit:
+    cli
+# terminate stack, backtrace
+    leaq bootstacktop(%rip), %rsp
+    xor %ebp, %ebp
+    call csys_exit
+    jmp .
 
 #endif
 
