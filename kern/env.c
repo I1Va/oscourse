@@ -174,42 +174,59 @@ env_alloc(struct Env **newenv_store, envid_t parent_id, enum EnvType type) {
     return 0;
 }
 
+static bool
+elf_file_range(size_t size, uint64_t offset, uint64_t length) {
+    return offset <= size && length <= size - offset;
+}
+
 /* Pass the original ELF image to binary/size and bind all the symbols within
  * its loaded address space specified by image_start/image_end.
  * Make sure you understand why you need to check that each binding
  * must be performed within the image_start/image_end range.
  */
 static int
-bind_functions(struct Env *env, uint8_t *binary, size_t size, uintptr_t image_start, uintptr_t image_end) {
-    // LAB 3: Your code here:
+bind_functions(const uint8_t *binary, size_t size, uintptr_t image_start, uintptr_t image_end) {
+    const struct Elf *eh = (const struct Elf *)binary;
+    if (!eh->e_shnum) return 0;
+    if (eh->e_shentsize != sizeof(struct Secthdr) ||
+        !elf_file_range(size, eh->e_shoff, eh->e_shnum * sizeof(struct Secthdr)))
+        return -E_INVALID_EXE;
 
-    /* NOTE: find_function from kdebug.c should be used */
-
-
-    struct Elf *eh = (struct Elf *) binary;
-    struct Secthdr *sh = (struct Secthdr *)((uint8_t *)binary + eh->e_shoff);
-    
+    const struct Secthdr *sh = (const struct Secthdr *)(binary + eh->e_shoff);
     for (int i = 0; i < eh->e_shnum; ++i) {
-        if (sh[i].sh_type != ELF_SHT_SYMTAB)
-            continue;
-        struct Elf64_Sym   *syms    = (struct Elf64_Sym *)((uint8_t *)binary + sh[i].sh_offset);
-        size_t              nsyms   = sh[i].sh_size / sh[i].sh_entsize;
-        char               *strtab  = (char *)binary + sh[sh[i].sh_link].sh_offset;
-        for (size_t sym_idx = 0; sym_idx < nsyms; ++sym_idx) {
-            struct Elf64_Sym *sym = &syms[sym_idx];
+        const struct Secthdr *symtab = &sh[i];
+        if (symtab->sh_type != ELF_SHT_SYMTAB) continue;
+        if (symtab->sh_entsize != sizeof(struct Elf64_Sym) ||
+            symtab->sh_size % sizeof(struct Elf64_Sym) ||
+            symtab->sh_link >= eh->e_shnum ||
+            !elf_file_range(size, symtab->sh_offset, symtab->sh_size))
+            return -E_INVALID_EXE;
 
-    
+        const struct Secthdr *strings = &sh[symtab->sh_link];
+        if (strings->sh_type != ELF_SHT_STRTAB ||
+            !elf_file_range(size, strings->sh_offset, strings->sh_size))
+            return -E_INVALID_EXE;
+
+        const struct Elf64_Sym *syms = (const struct Elf64_Sym *)(binary + symtab->sh_offset);
+        size_t nsyms = symtab->sh_size / sizeof(struct Elf64_Sym);
+        const char *strtab = (const char *)(binary + strings->sh_offset);
+        for (size_t sym_idx = 0; sym_idx < nsyms; ++sym_idx) {
+            const struct Elf64_Sym *sym = &syms[sym_idx];
             if (ELF64_ST_TYPE(sym->st_info) != STT_OBJECT) continue;
             if (ELF64_ST_BIND(sym->st_info) != STB_GLOBAL) continue;
             if (sym->st_size != sizeof(uintptr_t)) continue;
 
-            const char *name = strtab + sym->st_name; // NUL-terminated string
+            if (sym->st_name >= strings->sh_size) return -E_INVALID_EXE;
+            const char *name = strtab + sym->st_name;
+            size_t name_space = strings->sh_size - sym->st_name;
+            if (strnlen(name, name_space) == name_space) return -E_INVALID_EXE;
 
             uintptr_t kaddr = find_function(name);
             if (!kaddr) continue;
 
-            if (sym->st_value < image_start) continue;
-            if (sym->st_value + sizeof(uintptr_t) > image_end) continue;
+            if (sym->st_value < image_start || sym->st_value > image_end ||
+                image_end - sym->st_value < sizeof(uintptr_t))
+                continue;
 
             *(uintptr_t *)sym->st_value = kaddr;
         }
@@ -270,26 +287,29 @@ load_icode(struct Env *env, uint8_t *binary, size_t size) {
 
     // load_icode main function - prepare env binary, 
     // it does not care, is env status set correctly  
-    if (binary == NULL) return -E_INVALID_EXE;
+    if (!binary || size < sizeof(struct Elf)) return -E_INVALID_EXE;
 
-    
-    struct Elf *elf_header = (struct Elf *) binary;
+    const struct Elf *elf_header = (const struct Elf *)binary;
     // check ELF header fields
     if (elf_header->e_magic != ELF_MAGIC) 
         return -E_INVALID_EXE;
-    if (elf_header->e_phentsize != sizeof (struct Proghdr)) 
+    if (elf_header->e_phentsize != sizeof(struct Proghdr) ||
+        !elf_file_range(size, elf_header->e_phoff, elf_header->e_phnum * sizeof(struct Proghdr)))
         return -E_INVALID_EXE;
 
     /* Span of the loaded image, used to bound the bindings below */
     uintptr_t image_start = ~(uintptr_t)0, image_end = 0;
 
-    struct Proghdr *program_headers = (struct Proghdr *) (binary + elf_header->e_phoff);
+    const struct Proghdr *program_headers = (const struct Proghdr *)(binary + elf_header->e_phoff);
     for (uint64_t i = 0; i < elf_header->e_phnum; ++i) {
-        struct Proghdr *ph = program_headers + i;
-        if (!(ph->p_filesz <= ph->p_memsz))
-            return -E_INVALID_EXE;
+        const struct Proghdr *ph = &program_headers[i];
         if (ph->p_type == ELF_PROG_LOAD) {
-            memcpy((void *)ph->p_va, binary + ph->p_offset, ph->p_filesz);
+            if (ph->p_filesz > ph->p_memsz || ph->p_memsz > UINTPTR_MAX - ph->p_va)
+                return -E_INVALID_EXE;
+            if (ph->p_filesz) {
+                if (!elf_file_range(size, ph->p_offset, ph->p_filesz)) return -E_INVALID_EXE;
+                memcpy((void *)ph->p_va, binary + ph->p_offset, ph->p_filesz);
+            }
             memset((void *)(ph->p_va + ph->p_filesz), 0, ph->p_memsz - ph->p_filesz);
 
             if (ph->p_va < image_start) image_start = ph->p_va;
@@ -301,7 +321,7 @@ load_icode(struct Env *env, uint8_t *binary, size_t size) {
     env->binary = binary;
     env->env_tf.tf_rip = elf_header->e_entry;
 
-    return bind_functions(env, binary, size, image_start, image_end);
+    return bind_functions(binary, size, image_start, image_end);
 }
 
 /* Allocates a new env with env_alloc, loads the named elf
