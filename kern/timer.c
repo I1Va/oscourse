@@ -16,6 +16,9 @@
 #define Tera      (kilo * Giga)
 #define Peta      (kilo * Tera)
 #define ULONG_MAX ~0UL
+#define HPET_COUNT_SIZE_CAP (1ULL << 13)
+#define FADT_TMR_VAL_EXT    (1U << 8)
+#define PM_TIMER_24_MASK    0xffffffU
 
 #if LAB <= 6
 /* Early variant of memory mapping that does 1:1 aligned area mapping
@@ -41,6 +44,13 @@ mmio_remap_last_region(physaddr_t pa, void *addr, size_t oldsz, size_t newsz) {
 
 struct Timer timertab[MAX_TIMERS];
 struct Timer *timer_for_schedule;
+
+struct Timer *
+timer_lookup(const char *name) {
+    for (int i = 0; i < MAX_TIMERS; ++i)
+        if (timertab[i].timer_name && !strcmp(timertab[i].timer_name, name)) return &timertab[i];
+    return NULL;
+}
 
 struct Timer timer_hpet0 = {
         .timer_name = "hpet0",
@@ -136,9 +146,11 @@ acpi_find_table(const char *sign) {
 /* Obtain and map FADT ACPI table address. */
 FADT *
 get_fadt(void) {
-    FADT *fadt = acpi_find_table("FACP");
-    size_t legacy_length = offsetof(FADT, ResetReg);
-    if (!fadt || fadt->h.Length < legacy_length) return NULL;
+    static FADT *fadt;
+    if (!fadt) {
+        FADT *table = acpi_find_table("FACP");
+        if (table && table->h.Length >= offsetof(FADT, ResetReg)) fadt = table;
+    }
 
     return fadt;
 }
@@ -292,15 +304,33 @@ hpet_handle_interrupts_tim1(void) {
     pic_send_eoi(IRQ_CLOCK);
 }
 
-/* Calculate CPU frequency in Hz with the help with HPET timer.
- * HINT Use hpet_get_main_cnt function and do not forget about
- * about pause instruction. */
+static uint64_t
+calibrate_tsc(uint64_t (*read_counter)(void), uint64_t counter_hz, uint64_t mask) {
+    uint64_t sample_ticks = counter_hz / 20;
+    if (!sample_ticks || sample_ticks > mask / 2) return 0;
+
+    uint64_t start = read_counter();
+    uint64_t start_tsc = read_tsc();
+    for (unsigned poll = 0; poll < 10000000; ++poll) {
+        asm volatile("pause");
+        uint64_t elapsed = (read_counter() - start) & mask;
+        if (elapsed < sample_ticks) continue;
+
+        uint64_t cycles = read_tsc() - start_tsc;
+        uint64_t scaled;
+        if (__builtin_mul_overflow(cycles, counter_hz, &scaled)) return 0;
+        return scaled / elapsed;
+    }
+    return 0;
+}
+
 uint64_t
 hpet_cpu_frequency(void) {
     static uint64_t cpu_freq;
-
-    // LAB 5: Your code here
-
+    if (!cpu_freq && hpetReg) {
+        uint64_t mask = hpetReg->GCAP_ID & HPET_COUNT_SIZE_CAP ? ULONG_MAX : UINT32_MAX;
+        cpu_freq = calibrate_tsc(hpet_get_main_cnt, hpetFreq, mask);
+    }
     return cpu_freq;
 }
 
@@ -312,14 +342,19 @@ pmtimer_get_timeval(void) {
     return inl(fadt->PMTimerBlock);
 }
 
-/* Calculate CPU frequency in Hz with the help with ACPI PowerManagement timer.
- * HINT Use pmtimer_get_timeval function and do not forget that ACPI PM timer
- *      can be 24-bit or 32-bit. */
+static uint64_t
+read_pm_counter(void) {
+    return pmtimer_get_timeval();
+}
+
 uint64_t
 pmtimer_cpu_frequency(void) {
     static uint64_t cpu_freq;
-
-    // LAB 5: Your code here
-
+    if (!cpu_freq) {
+        FADT *fadt = get_fadt();
+        if (!fadt || !fadt->PMTimerBlock) return 0;
+        uint64_t mask = fadt->Flags & FADT_TMR_VAL_EXT ? UINT32_MAX : PM_TIMER_24_MASK;
+        cpu_freq = calibrate_tsc(read_pm_counter, PM_FREQ, mask);
+    }
     return cpu_freq;
 }

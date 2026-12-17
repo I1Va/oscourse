@@ -45,7 +45,7 @@ static struct Command commands[] = {
         {"dumpcmos", "Display CMOS contents", mon_dumpcmos},
         {"timer_start", "Start timer", mon_start},
         {"timer_stop", "Stop timer", mon_stop},
-        {"timer_freq", "Get timer frequency", mon_frequency},
+        {"timer_freq", "Measure TSC frequency in Hz", mon_frequency},
 };
 #define NCOMMANDS (sizeof(commands) / sizeof(commands[0]))
 
@@ -96,21 +96,24 @@ mon_backtrace(int argc, char **argv, struct Trapframe *tf) {
     return 0;
 }
 
-/* Implement timer_start (mon_start), timer_stop (mon_stop), timer_freq (mon_frequency) commands. */
-// LAB 5: Your code here:
-
 int
 mon_start(int argc, char **argv, struct Trapframe *tf) {
+    if (argc == 2) timer_start(argv[1]);
+    else cprintf("Usage: timer_start <pit|hpet0|hpet1|pm>\n");
     return 0;
 }
 
 int
 mon_stop(int argc, char **argv, struct Trapframe *tf) {
+    if (argc == 1) timer_stop();
+    else cprintf("Usage: timer_stop\n");
     return 0;
 }
 
 int
 mon_frequency(int argc, char **argv, struct Trapframe *tf) {
+    if (argc == 2) timer_cpu_frequency(argv[1]);
+    else cprintf("Usage: timer_freq <pit|hpet0|hpet1|pm>\n");
     return 0;
 }
 

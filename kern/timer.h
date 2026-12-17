@@ -27,6 +27,7 @@ extern struct Timer timer_hpet0;
 extern struct Timer timer_hpet1;
 extern struct Timer timer_acpipm;
 extern struct Timer *timer_for_schedule;
+struct Timer *timer_lookup(const char *name);
 
 #pragma pack(push, 1)
 
