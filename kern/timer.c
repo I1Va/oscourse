@@ -67,6 +67,8 @@ struct Timer timer_acpipm = {
 void
 acpi_enable(void) {
     FADT *fadt = get_fadt();
+    if (!fadt) panic("ACPI FADT is unavailable");
+
     outb(fadt->SMI_CommandPort, fadt->AcpiEnable);
     while ((inw(fadt->PM1aControlBlock) & 1) == 0) /* nothing */
         ;
@@ -134,12 +136,11 @@ acpi_find_table(const char *sign) {
 /* Obtain and map FADT ACPI table address. */
 FADT *
 get_fadt(void) {
-    // LAB 5: Your code here
-    // (use acpi_find_table)
-    // HINT: ACPI table signatures are
-    //       not always as their names
+    FADT *fadt = acpi_find_table("FACP");
+    size_t legacy_length = offsetof(FADT, ResetReg);
+    if (!fadt || fadt->h.Length < legacy_length) return NULL;
 
-    return NULL;
+    return fadt;
 }
 
 HPET *
@@ -306,6 +307,8 @@ hpet_cpu_frequency(void) {
 uint32_t
 pmtimer_get_timeval(void) {
     FADT *fadt = get_fadt();
+    if (!fadt || !fadt->PMTimerBlock) panic("ACPI PM timer is unavailable");
+
     return inl(fadt->PMTimerBlock);
 }
 
