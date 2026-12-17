@@ -6,38 +6,29 @@
 #include <kern/trap.h>
 #include <kern/picirq.h>
 
-/* HINT: Note that selected CMOS
- * register is reset to the first one
- * after first access, i.e. it needs to be selected
- * on every access.
- *
- * Don't forget to disable NMI for the time of
- * operation (look up for the appropriate constant in kern/kclock.h)
- * NOTE: CMOS_CMD is the same port that is used to toggle NMIs,
- * so nmi_disable() cannot be used. And you have to use provided
- * constant.
- *
- * Why it is necessary?
- */
+static uint64_t
+cmos_select(uint8_t reg) {
+    uint64_t flags = read_rflags();
+    asm volatile("cli" ::: "memory");
+    outb(CMOS_CMD, reg | CMOS_NMI_LOCK);
+    return flags;
+}
 
 uint8_t
 cmos_read8(uint8_t reg) {
-    /* MC146818A controller */
-    // LAB 4: Your code here
-    nmi_disable();
-    outb(CMOS_CMD, reg);
-    uint8_t res = inb(CMOS_DATA);;
+    uint64_t flags = cmos_select(reg);
+    uint8_t res = inb(CMOS_DATA);
     nmi_enable();
+    write_rflags(flags);
     return res;
 }
 
 void
 cmos_write8(uint8_t reg, uint8_t value) {
-    // LAB 4: Your code here
-    nmi_disable();
-    outb(CMOS_CMD, reg);
+    uint64_t flags = cmos_select(reg);
     outb(CMOS_DATA, value);
     nmi_enable();
+    write_rflags(flags);
 }
 
 uint16_t
