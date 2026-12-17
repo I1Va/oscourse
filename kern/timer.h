@@ -86,9 +86,13 @@ typedef struct {
 #define HPET_ENABLE_CNF         (1 << 0)
 #define HPET_TN_TYPE_CNF        (1 << 3)
 #define HPET_TN_INT_ENB_CNF     (1 << 2)
+#define HPET_TN_INT_TYPE_CNF    (1 << 1)
 #define HPET_TN_VAL_SET_CNF     (1 << 6)
 #define HPET_TN_SIZE_CAP        (1 << 5)
 #define HPET_TN_PER_INT_CAP     (1 << 4)
+#define HPET_TN_32MODE_CNF      (1 << 8)
+#define HPET_TN_FSB_EN_CNF      (1 << 14)
+#define HPET_TN_STRIDE          0x20
 #define HPET_TN_TIM_CONF_OFFSET 0
 #define HPET_TN_TIM_COMP_OFFSET 8
 
