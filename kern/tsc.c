@@ -197,8 +197,6 @@ timer_start(const char *name) {
         print_timer_error();
         return;
     }
-    if (stopwatch_freq) return;
-
     uint64_t frequency = timer->get_cpu_freq();
     if (!frequency) {
         print_timer_error();
