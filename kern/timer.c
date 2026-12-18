@@ -17,6 +17,9 @@
 #define Tera      (kilo * Giga)
 #define Peta      (kilo * Tera)
 #define ULONG_MAX ~0UL
+#define HPET_COUNT_SIZE_CAP (1ULL << 13)
+#define FADT_TMR_VAL_EXT    (1U << 8)
+#define PM_TIMER_24_MASK    0xffffffU
 
 #if LAB <= 6
 /* Early variant of memory mapping that does 1:1 aligned area mapping
@@ -43,6 +46,13 @@ mmio_remap_last_region(physaddr_t pa, void *addr, size_t oldsz, size_t newsz) {
 struct Timer timertab[MAX_TIMERS];
 struct Timer *timer_for_schedule;
 
+struct Timer *
+timer_lookup(const char *name) {
+    for (int i = 0; i < MAX_TIMERS; ++i)
+        if (timertab[i].timer_name && !strcmp(timertab[i].timer_name, name)) return &timertab[i];
+    return NULL;
+}
+
 struct Timer timer_hpet0 = {
         .timer_name = "hpet0",
         .timer_init = hpet_init,
@@ -68,26 +78,68 @@ struct Timer timer_acpipm = {
 void
 acpi_enable(void) {
     FADT *fadt = get_fadt();
+    if (!fadt) panic("ACPI FADT is unavailable");
+
     outb(fadt->SMI_CommandPort, fadt->AcpiEnable);
     while ((inw(fadt->PM1aControlBlock) & 1) == 0) /* nothing */
         ;
 }
 
+RSDP *
+get_rsdp(void) {
+    physaddr_t pa = uefi_lp->ACPIRoot;
+    if (!pa) return NULL;
+
+    return mmio_map_region(pa, sizeof(RSDP));
+}
+
+static bool
+acpi_checksum_valid(const void *table, size_t length) {
+    const uint8_t *bytes = table;
+    uint8_t sum = 0;
+    for (size_t i = 0; i < length; ++i)
+        sum += bytes[i];
+    return sum == 0;
+}
+
+static ACPISDTHeader *
+acpi_map_table(physaddr_t pa, const char *sign) {
+    if (!pa) return NULL;
+
+    ACPISDTHeader *header = mmio_map_region(pa, sizeof(*header));
+    if (memcmp(header->Signature, sign, sizeof(header->Signature)) != 0)
+        return NULL;
+
+    size_t length = header->Length;
+    if (length < sizeof(*header)) return NULL;
+
+    header = mmio_remap_last_region(pa, header, sizeof(*header), length);
+    return acpi_checksum_valid(header, length) ? header : NULL;
+}
+
 static void *
 acpi_find_table(const char *sign) {
-    /*
-     * This function performs lookup of ACPI table by its signature
-     * and returns valid pointer to the table mapped somewhere.
-     *
-     * It is a good idea to checksum tables before using them.
-     *
-     * HINT: Use mmio_map_region/mmio_remap_last_region
-     * before accessing table addresses
-     * (Why mmio_remap_last_region is requrired?)
-     * HINT: RSDP address is stored in uefi_lp->ACPIRoot
-     * HINT: You may want to distunguish RSDT/XSDT
-     */
-    // LAB 5: Your code here:
+    const RSDP *rsdp = get_rsdp();
+    if (!rsdp || memcmp(rsdp->Signature, "RSD PTR ", sizeof(rsdp->Signature)) != 0 ||
+        !acpi_checksum_valid(rsdp, offsetof(RSDP, Length)))
+        return NULL;
+
+    bool use_xsdt = rsdp->Revision >= 2 && rsdp->Length >= sizeof(*rsdp) && rsdp->XsdtAddress;
+    physaddr_t root_pa = use_xsdt ? rsdp->XsdtAddress : rsdp->RsdtAddress;
+    size_t entry_size = use_xsdt ? sizeof(uint64_t) : sizeof(uint32_t);
+    ACPISDTHeader *root = acpi_map_table(root_pa, use_xsdt ? "XSDT" : "RSDT");
+    if (!root) return NULL;
+
+    size_t entries_length = root->Length - sizeof(*root);
+    if (entries_length % entry_size != 0) return NULL;
+
+    const uint8_t *entries = (const uint8_t *)(root + 1);
+    for (size_t offset = 0; offset < entries_length; offset += entry_size) {
+        uint64_t table_pa = 0;
+        memcpy(&table_pa, entries + offset, entry_size);
+        ACPISDTHeader *table = acpi_map_table(table_pa, sign);
+        if (table) return table;
+    }
 
     return NULL;
 }
@@ -95,28 +147,30 @@ acpi_find_table(const char *sign) {
 /* Obtain and map FADT ACPI table address. */
 FADT *
 get_fadt(void) {
-    // LAB 5: Your code here
-    // (use acpi_find_table)
-    // HINT: ACPI table signatures are
-    //       not always as their names
+    static FADT *fadt;
+    if (!fadt) {
+        FADT *table = acpi_find_table("FACP");
+        if (table && table->h.Length >= offsetof(FADT, ResetReg)) fadt = table;
+    }
 
-    return NULL;
+    return fadt;
 }
 
-/* Obtain and map RSDP ACPI table address. */
 HPET *
 get_hpet(void) {
-    // LAB 5: Your code here
-    // (use acpi_find_table)
+    HPET *hpet = acpi_find_table("HPET");
+    if (!hpet || hpet->h.Length < sizeof(*hpet)) return NULL;
 
-    return NULL;
+    return hpet;
 }
 
 /* Getting physical HPET timer address from its table. */
 HPETRegister *
 hpet_register(void) {
     HPET *hpet_timer = get_hpet();
-    if (!hpet_timer->address.address) panic("hpet is unavailable\n");
+    if (!hpet_timer || !hpet_timer->address.address) panic("hpet is unavailable\n");
+    if (hpet_timer->address.address_space_id != 0)
+        panic("HPET registers are not in system memory\n");
 
     uintptr_t paddr = hpet_timer->address.address;
     return mmio_map_region(paddr, sizeof(HPETRegister));
@@ -201,20 +255,44 @@ hpet_get_main_cnt(void) {
     return hpetReg->MAIN_CNT;
 }
 
-/* - Configure HPET timer 0 to trigger every 0.5 seconds on IRQ_TIMER line
- * - Configure HPET timer 1 to trigger every 1.5 seconds on IRQ_CLOCK line
- *
- * HINT To be able to use HPET as PIT replacement consult
- *      LegacyReplacement functionality in HPET spec.
- * HINT Don't forget to unmask interrupt in PIC */
+static void
+hpet_enable_periodic(unsigned timer, uint64_t period_fs, uint8_t irq) {
+    if (timer > ((hpetReg->GCAP_ID >> 8) & 0x1f))
+        panic("HPET comparator %u is unavailable", timer);
+
+    volatile uint8_t *regs = (volatile uint8_t *)hpetReg + offsetof(HPETRegister, TIM0_CONF) +
+                             timer * HPET_TN_STRIDE;
+    volatile uint64_t *config = (volatile uint64_t *)(regs + HPET_TN_TIM_CONF_OFFSET);
+    volatile uint64_t *comparator = (volatile uint64_t *)(regs + HPET_TN_TIM_COMP_OFFSET);
+    uint64_t timer_config = *config;
+    if (!(timer_config & HPET_TN_PER_INT_CAP))
+        panic("HPET comparator %u does not support periodic interrupts", timer);
+
+    uint64_t ticks = CEILDIV(period_fs, hpetFemto);
+    if (!(timer_config & HPET_TN_SIZE_CAP) && ticks > UINT32_MAX)
+        panic("HPET period exceeds the range of comparator %u", timer);
+
+    uint64_t global_config = hpetReg->GEN_CONF | HPET_LEG_RT_CNF;
+    hpetReg->GEN_CONF = global_config & ~HPET_ENABLE_CNF;
+
+    timer_config &= ~(HPET_TN_INT_TYPE_CNF | HPET_TN_FSB_EN_CNF | HPET_TN_32MODE_CNF);
+    *config = timer_config | HPET_TN_TYPE_CNF | HPET_TN_INT_ENB_CNF | HPET_TN_VAL_SET_CNF;
+
+    *comparator = hpetReg->MAIN_CNT + ticks;
+    *comparator = ticks;
+
+    pic_irq_unmask(irq);
+    hpetReg->GEN_CONF = global_config | HPET_ENABLE_CNF;
+}
+
 void
 hpet_enable_interrupts_tim0(void) {
-    // LAB 5: Your code here
+    hpet_enable_periodic(0, Peta / 2, IRQ_TIMER);
 }
 
 void
 hpet_enable_interrupts_tim1(void) {
-    // LAB 5: Your code here
+    hpet_enable_periodic(1, 3 * Peta / 2, IRQ_CLOCK);
 }
 
 void
@@ -227,32 +305,57 @@ hpet_handle_interrupts_tim1(void) {
     pic_send_eoi(IRQ_CLOCK);
 }
 
-/* Calculate CPU frequency in Hz with the help with HPET timer.
- * HINT Use hpet_get_main_cnt function and do not forget about
- * about pause instruction. */
+static uint64_t
+calibrate_tsc(uint64_t (*read_counter)(void), uint64_t counter_hz, uint64_t mask) {
+    uint64_t sample_ticks = counter_hz / 20;
+    if (!sample_ticks || sample_ticks > mask / 2) return 0;
+
+    uint64_t start = read_counter();
+    uint64_t start_tsc = read_tsc();
+    for (unsigned poll = 0; poll < 10000000; ++poll) {
+        asm volatile("pause");
+        uint64_t elapsed = (read_counter() - start) & mask;
+        if (elapsed < sample_ticks) continue;
+
+        uint64_t cycles = read_tsc() - start_tsc;
+        uint64_t scaled;
+        if (__builtin_mul_overflow(cycles, counter_hz, &scaled)) return 0;
+        return scaled / elapsed;
+    }
+    return 0;
+}
+
 uint64_t
 hpet_cpu_frequency(void) {
     static uint64_t cpu_freq;
-
-    // LAB 5: Your code here
-
+    if (!cpu_freq && hpetReg) {
+        uint64_t mask = hpetReg->GCAP_ID & HPET_COUNT_SIZE_CAP ? ULONG_MAX : UINT32_MAX;
+        cpu_freq = calibrate_tsc(hpet_get_main_cnt, hpetFreq, mask);
+    }
     return cpu_freq;
 }
 
 uint32_t
 pmtimer_get_timeval(void) {
     FADT *fadt = get_fadt();
+    if (!fadt || !fadt->PMTimerBlock) panic("ACPI PM timer is unavailable");
+
     return inl(fadt->PMTimerBlock);
 }
 
-/* Calculate CPU frequency in Hz with the help with ACPI PowerManagement timer.
- * HINT Use pmtimer_get_timeval function and do not forget that ACPI PM timer
- *      can be 24-bit or 32-bit. */
+static uint64_t
+read_pm_counter(void) {
+    return pmtimer_get_timeval();
+}
+
 uint64_t
 pmtimer_cpu_frequency(void) {
     static uint64_t cpu_freq;
-
-    // LAB 5: Your code here
-
+    if (!cpu_freq) {
+        FADT *fadt = get_fadt();
+        if (!fadt || !fadt->PMTimerBlock) return 0;
+        uint64_t mask = fadt->Flags & FADT_TMR_VAL_EXT ? UINT32_MAX : PM_TIMER_24_MASK;
+        cpu_freq = calibrate_tsc(read_pm_counter, PM_FREQ, mask);
+    }
     return cpu_freq;
 }

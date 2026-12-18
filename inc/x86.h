@@ -272,12 +272,12 @@ xchg(volatile uint32_t *addr, uint32_t newval) {
 
 static inline void __attribute__((always_inline))
 nmi_enable(void) {
-    outb(CMOS_CMD, inb(CMOS_CMD) & ~CMOS_NMI_LOCK);
+    outb(CMOS_CMD, 0);
 }
 
 static inline void __attribute__((always_inline))
 nmi_disable(void) {
-    outb(CMOS_CMD, inb(CMOS_CMD) | CMOS_NMI_LOCK);
+    outb(CMOS_CMD, CMOS_NMI_LOCK);
 }
 
 #endif /* !JOS_INC_X86_H */

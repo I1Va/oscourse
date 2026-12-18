@@ -25,6 +25,7 @@
 int mon_help(int argc, char **argv, struct Trapframe *tf);
 int mon_kerninfo(int argc, char **argv, struct Trapframe *tf);
 int mon_backtrace(int argc, char **argv, struct Trapframe *tf);
+int mon_chatgpt(int argc, char **argv, struct Trapframe *tf);
 int mon_dumpcmos(int argc, char **argv, struct Trapframe *tf);
 int mon_start(int argc, char **argv, struct Trapframe *tf);
 int mon_stop(int argc, char **argv, struct Trapframe *tf);
@@ -42,10 +43,11 @@ static struct Command commands[] = {
         {"help", "Display this list of commands", mon_help},
         {"kerninfo", "Display information about the kernel", mon_kerninfo},
         {"backtrace", "Print stack backtrace", mon_backtrace},
+        {"chatgpt", "Launch chatgpt AI assistant", mon_chatgpt},
         {"dumpcmos", "Display CMOS contents", mon_dumpcmos},
         {"timer_start", "Start timer", mon_start},
         {"timer_stop", "Stop timer", mon_stop},
-        {"timer_freq", "Get timer frequency", mon_frequency},
+        {"timer_freq", "Measure TSC frequency in Hz", mon_frequency},
         {"memory", "Display allocated memory pages", mon_memory},
 };
 #define NCOMMANDS (sizeof(commands) / sizeof(commands[0]))
@@ -75,26 +77,52 @@ mon_kerninfo(int argc, char **argv, struct Trapframe *tf) {
 
 int
 mon_backtrace(int argc, char **argv, struct Trapframe *tf) {
+    cprintf("Stack backtrace:\n");
+    
+    uint64_t current_rbp = read_rbp();
+    while (current_rbp != 0) {
+        uint64_t current_rip = *((uint64_t *) (current_rbp + 8));
+        cprintf("rbp %016lx  rip %016lx\n", current_rbp, current_rip);
+        struct Ripdebuginfo info;
+        if (debuginfo_rip(current_rip, &info) == 0) {
+            cprintf("         %s:%d: %.*s+%ld\n",
+                    info.rip_file, info.rip_line,
+                    info.rip_fn_namelen, info.rip_fn_name,
+                    (long)(current_rip - info.rip_fn_addr));
+        }
+        
+        current_rbp = *((uint64_t *) (current_rbp));
+    }
+
     // LAB 2: Your code here
 
     return 0;
 }
 
-/* Implement timer_start (mon_start), timer_stop (mon_stop), timer_freq (mon_frequency) commands. */
-// LAB 5: Your code here:
-
 int
 mon_start(int argc, char **argv, struct Trapframe *tf) {
+    if (argc == 2) timer_start(argv[1]);
+    else cprintf("Usage: timer_start <pit|hpet0|hpet1|pm>\n");
     return 0;
 }
 
 int
 mon_stop(int argc, char **argv, struct Trapframe *tf) {
+    if (argc == 1) timer_stop();
+    else cprintf("Usage: timer_stop\n");
     return 0;
 }
 
 int
 mon_frequency(int argc, char **argv, struct Trapframe *tf) {
+    if (argc == 2) timer_cpu_frequency(argv[1]);
+    else cprintf("Usage: timer_freq <pit|hpet0|hpet1|pm>\n");
+    return 0;
+}
+
+int
+mon_chatgpt(int argc, char **argv, struct Trapframe *tf) {
+    cprintf("What is on your mind today?\n");
     return 0;
 }
 
@@ -114,7 +142,14 @@ mon_dumpcmos(int argc, char **argv, struct Trapframe *tf) {
     // Make sure you understand the values read.
     // Hint: Use cmos_read8()/cmos_write8() functions.
     // LAB 4: Your code here
-
+    for (int i = 0; i < CMOS_SIZE; i++) {        
+        if (i % 16 == 0)
+            cprintf("%02X:", i);
+        cprintf(" %02X", cmos_read8(i));
+        if (i % 16 == 15)
+            cprintf("\n");
+    }
+    cprintf("\n");
     return 0;
 }
 

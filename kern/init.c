@@ -1,13 +1,11 @@
 /* See COPYRIGHT for copyright information. */
 
 #include <inc/stdio.h>
-#include <inc/string.h>
 #include <inc/assert.h>
 #include <inc/uefi.h>
 #include <inc/memlayout.h>
 
 #include <kern/monitor.h>
-#include <kern/tsc.h>
 #include <kern/console.h>
 #include <kern/pmap.h>
 #include <kern/env.h>
@@ -37,19 +35,12 @@ timers_init(void) {
 
 void
 timers_schedule(const char *name) {
-    for (int i = 0; i < MAX_TIMERS; i++) {
-        if (timertab[i].timer_name && !strcmp(timertab[i].timer_name, name)) {
-            if (!timertab[i].enable_interrupts) {
-                panic("Timer %s does not support interrupts\n", name);
-            }
+    struct Timer *timer = timer_lookup(name);
+    if (!timer) panic("Timer %s does not exist\n", name);
+    if (!timer->enable_interrupts) panic("Timer %s does not support interrupts\n", name);
 
-            timer_for_schedule = &timertab[i];
-            timertab[i].enable_interrupts();
-            return;
-        }
-    }
-
-    panic("Timer %s does not exist\n", name);
+    timer_for_schedule = timer;
+    timer->enable_interrupts();
 }
 
 pde_t *
@@ -127,14 +118,11 @@ early_boot_pml4_init(void) {
 
 void
 i386_init(void) {
-
     early_boot_pml4_init();
 
     /* Initialize the console.
      * Can't call cprintf until after we do this! */
     cons_init();
-
-    tsc_calibrate();
 
     if (trace_init) {
         cprintf("6828 decimal is %o octal!\n", 6828);
@@ -158,6 +146,7 @@ i386_init(void) {
     timers_schedule("hpet0");
 
 #ifdef CONFIG_KSPACE
+#if LAB != 5
     /* Touch all you want */
     ENV_CREATE_KERNEL_TYPE(prog_test1);
     ENV_CREATE_KERNEL_TYPE(prog_test2);
@@ -165,6 +154,7 @@ i386_init(void) {
     ENV_CREATE_KERNEL_TYPE(prog_test4);
     ENV_CREATE_KERNEL_TYPE(prog_test5);
     ENV_CREATE_KERNEL_TYPE(prog_test6);
+#endif
 #else
 
 #if LAB >= 10

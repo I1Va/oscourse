@@ -2,7 +2,6 @@
 
 #include <inc/x86.h>
 #include <inc/stdio.h>
-#include <inc/string.h>
 
 #include <kern/tsc.h>
 #include <kern/timer.h>
@@ -178,38 +177,51 @@ tsc_calibrate(void) {
     return cpu_freq * 1000;
 }
 
-void
-print_time(unsigned seconds) {
-    cprintf("%u\n", seconds);
+static void
+print_time(uint64_t seconds) {
+    cprintf("%lu\n", (unsigned long)seconds);
 }
 
-void
+static void
 print_timer_error(void) {
     cprintf("Timer Error\n");
 }
 
-/* Use print_time function to print timert result
- * Use print_timer_error function to print error. */
-
-// LAB 5: Your code here:
-
-static bool timer_started = 0;
-static int timer_id = -1;
-static uint64_t timer = 0;
-static uint64_t freq = 0;
+static uint64_t start_tsc;
+static uint64_t stopwatch_freq;
 
 void
 timer_start(const char *name) {
-    (void)timer_started;
-    (void)timer_id;
-    (void)timer;
-    (void)freq;
+    struct Timer *timer = timer_lookup(name);
+    if (!timer || !timer->get_cpu_freq) {
+        print_timer_error();
+        return;
+    }
+    uint64_t frequency = timer->get_cpu_freq();
+    if (!frequency) {
+        print_timer_error();
+        return;
+    }
+    start_tsc = read_tsc();
+    stopwatch_freq = frequency;
 }
 
 void
 timer_stop(void) {
+    if (!stopwatch_freq) {
+        print_timer_error();
+        return;
+    }
+    uint64_t elapsed = read_tsc() - start_tsc;
+    uint64_t frequency = stopwatch_freq;
+    stopwatch_freq = 0;
+    print_time(elapsed / frequency);
 }
 
 void
 timer_cpu_frequency(const char *name) {
+    struct Timer *timer = timer_lookup(name);
+    uint64_t frequency = timer && timer->get_cpu_freq ? timer->get_cpu_freq() : 0;
+    if (frequency) cprintf("%lu\n", (unsigned long)frequency);
+    else print_timer_error();
 }

@@ -1,6 +1,7 @@
 #include <inc/types.h>
 #include <kern/alloc.h>
 #include <inc/assert.h>
+#include <inc/x86.h>
 #include <kern/spinlock.h>
 
 #define SPACE_SIZE 5 * 0x1000
@@ -12,25 +13,41 @@ static Header base = {.next = (Header *)space, .prev = (Header *)space};
 /* start of free list */
 static Header *freep = NULL;
 
+static struct spinlock alloc_lock = {
+#if trace_spinlock
+        .name = "alloc_lock",
+#endif
+};
+
+static uint64_t
+alloc_lock_irqsave(void) {
+    /* A timer interrupt could switch to a task that also needs this lock. */
+    uint64_t flags = read_rflags();
+    asm volatile("cli" ::: "memory");
+    spin_lock(&alloc_lock);
+    return flags;
+}
+
+static void
+alloc_unlock_irqrestore(uint64_t flags) {
+    spin_unlock(&alloc_lock);
+    write_rflags(flags);
+}
+
 static void
 check_list(void) {
-    asm volatile("cli");
     Header *prevp = freep, *p = prevp->next;
     for (; p != freep; p = p->next) {
         if (prevp != p->prev) panic("Corrupted list.\n");
         prevp = p;
     }
-    asm volatile("sti");
 }
 
 /* malloc: general-purpose storage allocator */
 void *
 test_alloc(uint8_t nbytes) {
-
-    /* Make allocator thread-safe with the help of spin_lock/spin_unlock. */
-    // LAB 5: Your code here:
-
     size_t nunits = (nbytes + sizeof(Header) - 1) / sizeof(Header) + 1;
+    uint64_t flags = alloc_lock_irqsave();
 
     /* no free list yet */
     if (!freep) {
@@ -58,11 +75,13 @@ test_alloc(uint8_t nbytes) {
                 p += p->size;
                 p->size = nunits;
             }
+            alloc_unlock_irqrestore(flags);
             return (void *)(p + 1);
         }
 
         /* wrapped around free list */
         if (p == freep) {
+            alloc_unlock_irqrestore(flags);
             return NULL;
         }
     }
@@ -71,12 +90,9 @@ test_alloc(uint8_t nbytes) {
 /* free: put block ap in free list */
 void
 test_free(void *ap) {
-
     /* point to block header */
     Header *bp = (Header *)ap - 1;
-
-    /* Make allocator thread-safe with the help of spin_lock/spin_unlock. */
-    // LAB 5: Your code here
+    uint64_t flags = alloc_lock_irqsave();
 
     /* freed block at start or end of arena */
     Header *p = freep;
@@ -104,4 +120,5 @@ test_free(void *ap) {
     freep = p;
 
     check_list();
+    alloc_unlock_irqrestore(flags);
 }
