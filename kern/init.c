@@ -1,11 +1,13 @@
 /* See COPYRIGHT for copyright information. */
 
 #include <inc/stdio.h>
+#include <inc/string.h>
 #include <inc/assert.h>
 #include <inc/uefi.h>
 #include <inc/memlayout.h>
 
 #include <kern/monitor.h>
+#include <kern/tsc.h>
 #include <kern/console.h>
 #include <kern/pmap.h>
 #include <kern/env.h>
@@ -35,12 +37,19 @@ timers_init(void) {
 
 void
 timers_schedule(const char *name) {
-    struct Timer *timer = timer_lookup(name);
-    if (!timer) panic("Timer %s does not exist\n", name);
-    if (!timer->enable_interrupts) panic("Timer %s does not support interrupts\n", name);
+    for (int i = 0; i < MAX_TIMERS; i++) {
+        if (timertab[i].timer_name && !strcmp(timertab[i].timer_name, name)) {
+            if (!timertab[i].enable_interrupts) {
+                panic("Timer %s does not support interrupts\n", name);
+            }
 
-    timer_for_schedule = timer;
-    timer->enable_interrupts();
+            timer_for_schedule = &timertab[i];
+            timertab[i].enable_interrupts();
+            return;
+        }
+    }
+
+    panic("Timer %s does not exist\n", name);
 }
 
 pde_t *
@@ -124,12 +133,13 @@ i386_init(void) {
      * Can't call cprintf until after we do this! */
     cons_init();
 
+    tsc_calibrate();
+
     if (trace_init) {
         cprintf("6828 decimal is %o octal!\n", 6828);
         cprintf("END: %p\n", end);
     }
 
-    /* Lab 6 memory management initialization functions */
     init_memory();
 
     pic_init();
