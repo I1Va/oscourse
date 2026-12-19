@@ -4,12 +4,19 @@
 .code64
 
 # Normal x86-64 4-level translation looks like CR3->PML4->PDP->PD->PT
-# We set the PTE_MBZ bits in PDE (pgdir) to skip the last step
-.set pml4,   pml4phys
-.set pdpt1,  pml4 + PAGE_SIZE
-.set pdpt2,  pml4 + 2*PAGE_SIZE
-.set pde1,   pml4 + 3*PAGE_SIZE
-.set pde2,   pml4 + 4*PAGE_SIZE
+# We set the PTE_PS bit in PDEs (pgdir) to skip the last step.
+#
+# The bootstrap tables map the first 4 GiB of physical memory one-to-one and
+# the kernel's high alias at KERN_BASE_ADDR.  Mapping the whole low 4 GiB is
+# what makes ACPI tables, the local APIC and the AP trampoline reachable
+# before the kernel has a real memory manager.
+.set pml4,  pml4phys
+.set pdpt1, pml4 + 1*PAGE_SIZE     # one-to-one 0..512 GiB
+.set pdpt2, pml4 + 2*PAGE_SIZE     # kernel high half (512 GiB + 1 GiB)
+.set pde1,  pml4 + 3*PAGE_SIZE     # huge pages for 0..1 GiB
+.set pde2,  pml4 + 4*PAGE_SIZE     # huge pages for 1..2 GiB
+.set pde3,  pml4 + 5*PAGE_SIZE     # huge pages for 2..3 GiB
+.set pde4,  pml4 + 6*PAGE_SIZE     # huge pages for 3..4 GiB
 
 # Should be less than 4096/8 * 11
 #define PML_SIZE 5632
@@ -24,46 +31,57 @@ _head64:
     movq %rcx, %r12
 
     # Build an early boot pml4 at pml4phys (physical = virtual for it)
-
-    # Initialize the page tables.
     leaq pml4(%rip), %rdi
     xorl %eax, %eax
-    movl $PML_SIZE, %ecx  # moving these many words to the 11 pages
+    movl $PML_SIZE, %ecx
     rep stosq
 
-    # Creating a 4G boot page table...
-
-    # Setting the 4-level page table with only the second entry needed (PML4)
+    # PML4[0] -> identity PDPT, PML4[1] -> high-half PDPT.
     leaq pml4(%rip), %rdi
     leaq (pdpt1 + (PTE_P | PTE_W))(%rip), %rax
     stosq
-    movq %rax, (%rdi)
     leaq (pdpt2 + (PTE_P | PTE_W))(%rip), %rax
     stosq
 
-    # Setting the 3rd level page table (PDPE)
-    # 4 entries (counter in ecx), point to the next four physical pages (pgdirs)
-    # pgdirs in 0xA0000--0xD000
+    # Identity PDPT maps 0..4 GiB through four page directories.
     leaq pdpt1(%rip), %rdi
     leaq (pde1 + (PTE_P | PTE_W))(%rip), %rax
     stosq
-
-    leaq (pdpt2 + 8)(%rip), %rdi
     leaq (pde2 + (PTE_P | PTE_W))(%rip), %rax
     stosq
+    leaq (pde3 + (PTE_P | PTE_W))(%rip), %rax
+    stosq
+    leaq (pde4 + (PTE_P | PTE_W))(%rip), %rax
+    stosq
 
-    # Setting the pgdir so that the LA=PA
-    # Mapping first 1024mb of mem at KERN_BASE_ADDR
-    movq $-PDP_ENTRY_COUNT, %rcx
+    # The kernel is linked at KERN_BASE_ADDR (512 GiB + 1 GiB), i.e. PML4[1],
+    # PDPT[1].  It aliases the first GiB of physical memory.
+    leaq (pdpt2 + 8)(%rip), %rdi
+    leaq (pde1 + (PTE_P | PTE_W))(%rip), %rax
+    stosq
+
+    # Fill the four page directories with 2 MiB huge pages covering 0..4 GiB.
     leaq pde1(%rip), %rdi
-    leaq pde2(%rip), %rsi
-    movl $(PTE_P|PTE_W|PTE_MBZ), %eax
+    xorl %eax, %eax
+    movl $(PTE_P | PTE_W | PTE_PS), %edx
+    movl $2048, %ecx
 1:
-    movq %rax, PAGE_SIZE(%rsi,%rcx,8)
-    movq %rax, PAGE_SIZE(%rdi,%rcx,8)
-    addq $HUGE_PAGE_SIZE, %rax
-    incq %rcx
+    movq %rdx, (%rdi)
+    addq $HUGE_PAGE_SIZE, %rdx
+    addq $8, %rdi
+    decl %ecx
     jnz 1b
+
+    # PCI/APIC MMIO must not be cached.  The local APIC lives at 0xFEE00000
+    # and the IOAPIC at 0xFEC00000; both fall into the pde4 window.
+    leaq pde4(%rip), %rdi
+    movl $(PTE_P | PTE_W | PTE_PS | PTE_PCD | PTE_PWT), %edx
+    movl $0xFEC00000, %eax
+    orl %edx, %eax
+    movq %rax, (2038 - 1536)*8(%rdi)
+    movl $0xFEE00000, %eax
+    orl %edx, %eax
+    movq %rax, (2039 - 1536)*8(%rdi)
 
     # Update CR3 register
     leaq pml4(%rip), %rax
@@ -82,7 +100,7 @@ pml4phys:
 .space 11*PAGE_SIZE
 
 .globl pdefreestart
-.set pdefreestart, pde2 + PAGE_SIZE
+.set pdefreestart, pde4 + PAGE_SIZE
 
 .globl pdefreeend
 .set pdefreeend, pml4phys + 11*PAGE_SIZE

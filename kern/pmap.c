@@ -36,8 +36,6 @@ struct AddressSpace kspace;
 struct AddressSpace *current_space;
 /* Root node of physical memory tree */
 struct Page root;
-/* Top address for page pools mappings */
-static uintptr_t metaheaptop;
 
 /* Kernel executable end virtual address */
 extern char end[];
@@ -559,6 +557,7 @@ detect_memory(void) {
     size_t basemem, extmem;
 
     attach_region(0, PAGE_SIZE, RESERVED_NODE);
+    attach_region(AP_TRAMPOLINE_ADDR, AP_TRAMPOLINE_ADDR + AP_TRAMPOLINE_SIZE, RESERVED_NODE);
     attach_region(IOPHYSMEM, PADDR(end), RESERVED_NODE);
 
     /* Detect memory via ether UEFI or CMOS */
@@ -625,9 +624,6 @@ detect_memory(void) {
 static void
 init_allocator(void) {
     static struct Page initial_buffer[INIT_DESCR];
-
-    if (uefi_lp)
-        metaheaptop = KERN_HEAP_START + ROUNDUP(uefi_lp->FrameBufferSize, PAGE_SIZE);
 
     /* Initialize lists */
     for (size_t i = 0; i < MAX_CLASS; i++)
