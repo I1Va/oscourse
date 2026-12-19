@@ -2,6 +2,8 @@
 #define JOS_INC_SPINLOCK_H
 
 #include <inc/types.h>
+#include <inc/mmu.h>
+#include <inc/x86.h>
 #include <kern/traceopt.h>
 
 /* Mutual exclusion lock */
@@ -21,6 +23,26 @@ void spin_lock(struct spinlock *lk);
 void spin_unlock(struct spinlock *lk);
 
 #define spin_initlock(lock) __spin_initlock(lock, #lock)
+
+#if trace_spinlock
+#define SPINLOCK_INITIALIZER(name_) {.locked = 0, .name = (name_)}
+#else
+#define SPINLOCK_INITIALIZER(name_) {.locked = 0}
+#endif
+
+static inline uint64_t
+spin_lock_irqsave(struct spinlock *lock) {
+    uint64_t flags = read_rflags();
+    cli();
+    spin_lock(lock);
+    return flags;
+}
+
+static inline void
+spin_unlock_irqrestore(struct spinlock *lock, uint64_t flags) {
+    spin_unlock(lock);
+    if (flags & FL_IF) sti();
+}
 
 extern struct spinlock kernel_lock;
 

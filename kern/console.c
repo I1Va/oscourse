@@ -11,6 +11,7 @@
 #include <kern/console.h>
 #include <kern/picirq.h>
 #include <kern/pmap.h>
+#include <kern/spinlock.h>
 
 #define COM1 0x3F8
 
@@ -196,12 +197,68 @@ draw_char(uint32_t *buffer, uint32_t x, uint32_t y, uint32_t color, uint8_t char
     }
 }
 
+/* Legacy VGA text console (0xB8000), used when GRUB did not provide a
+ * linear framebuffer (text mode boot).  Cells are character + attribute. */
+static uint16_t *crt_text = (uint16_t *)0xB8000;
+static uint32_t text_rows = 25;
+static uint32_t text_cols = 80;
+static uint32_t text_pos;
+
+static void
+text_putc(int c) {
+    if (!(c & ~0xFF))
+        c |= 0x0700;
+
+    switch (c & 0xFF) {
+    case '\b':
+        if (text_pos > 0) {
+            text_pos--;
+            crt_text[text_pos] = 0x0720;
+        }
+        break;
+    case '\n':
+        text_pos += text_cols;
+        /* fall through */
+    case '\r':
+        text_pos -= text_pos % text_cols;
+        break;
+    case '\t':
+        for (int i = 0; i < TABW; i++)
+            text_putc(' ');
+        break;
+    default:
+        crt_text[text_pos++] = (uint16_t)c;
+        break;
+    }
+
+    if (text_pos >= text_rows * text_cols) {
+        memmove(crt_text, crt_text + text_cols,
+                (text_rows - 1) * text_cols * sizeof(uint16_t));
+        for (uint32_t i = 0; i < text_cols; i++)
+            crt_text[(text_rows - 1) * text_cols + i] = 0x0720;
+        text_pos -= text_cols;
+    }
+}
+
 void
 fb_init(void) {
     LOADER_PARAMS *lp = (LOADER_PARAMS *)uefi_lp;
     uefi_vres = lp->VerticalResolution;
     uefi_hres = lp->HorizontalResolution;
     uefi_stride = lp->PixelsPerScanLine;
+
+    if (!lp->FrameBufferBase || !uefi_vres || !uefi_hres || !uefi_stride ||
+        !lp->FrameBufferSize) {
+        /* No linear framebuffer: GRUB booted in text mode.  Clear the
+         * VGA text buffer and use it; dividing by a zero crt_cols in
+         * fb_putc would otherwise raise #DE and reset the machine. */
+        graphics_exists = false;
+        for (uint32_t i = 0; i < text_rows * text_cols; i++)
+            crt_text[i] = 0x0720;
+        text_pos = 0;
+        return;
+    }
+
     crt_rows = uefi_vres / SYMBOL_SIZE;
     crt_cols = uefi_hres / SYMBOL_SIZE;
     crt_size = crt_rows * crt_cols;
@@ -215,7 +272,10 @@ fb_init(void) {
 
 static void
 fb_putc(int c) {
-    if (!graphics_exists) return;
+    if (!graphics_exists) {
+        text_putc(c);
+        return;
+    }
 
     /* If no attribute given, then use black on white */
     if (!(c & ~0xFF)) c |= 0x0700;
@@ -539,6 +599,29 @@ cons_putc(int c) {
     serial_putc(c);
     lpt_putc(c);
     fb_putc(c);
+}
+
+/* Serialise complete cprintf() calls.  The lock lives here (not in
+ * cputchar()) so that a line printed by one CPU is not interleaved with a
+ * line from another CPU, while readline()/cputchar() remain usable before the
+ * scheduler starts. */
+static struct spinlock console_lock = SPINLOCK_INITIALIZER("console");
+
+uint64_t
+console_lock_irqsave(void) {
+    return spin_lock_irqsave(&console_lock);
+}
+
+void
+console_unlock_irqrestore(uint64_t flags) {
+    spin_unlock_irqrestore(&console_lock, flags);
+}
+
+void
+console_force_unlock(void) {
+    /* panic() runs on one CPU and must be able to print even if the lock was
+     * held by a CPU that is being stopped. */
+    __atomic_store_n(&console_lock.locked, 0, __ATOMIC_RELEASE);
 }
 
 /* Initialize the console devices */

@@ -5,6 +5,8 @@
 #include <inc/stdio.h>
 #include <inc/stdarg.h>
 
+#include <kern/console.h>
+
 static void
 putch(int ch, int *cnt) {
     cputchar(ch);
@@ -15,7 +17,9 @@ int
 vcprintf(const char *fmt, va_list ap) {
     int count = 0;
 
+    uint64_t flags = console_lock_irqsave();
     vprintfmt((void *)putch, &count, fmt, ap);
+    console_unlock_irqrestore(flags);
 
     return count;
 }
