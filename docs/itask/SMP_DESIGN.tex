@@ -1,0 +1,173 @@
+% Options for packages loaded elsewhere
+\PassOptionsToPackage{unicode}{hyperref}
+\PassOptionsToPackage{hyphens}{url}
+\documentclass[
+  russian,
+  11pt,
+  a4paper,
+]{article}
+\usepackage{xcolor}
+\usepackage[top=22mm,bottom=22mm,left=21mm,right=21mm]{geometry}
+\usepackage{amsmath,amssymb}
+\setcounter{secnumdepth}{-\maxdimen} % remove section numbering
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage{textcomp} % provide euro and other symbols
+\else % if luatex or xetex
+  \usepackage{unicode-math} % this also loads fontspec
+  \defaultfontfeatures{Scale=MatchLowercase}
+  \defaultfontfeatures[\rmfamily]{Ligatures=TeX,Scale=1}
+\fi
+\usepackage{lmodern}
+\ifPDFTeX\else
+  % xetex/luatex font selection
+  \setmainfont[]{Liberation Serif}
+  \setmonofont[Scale=0.88]{Noto Sans Mono}
+\fi
+% Use upquote if available, for straight quotes in verbatim environments
+\IfFileExists{upquote.sty}{\usepackage{upquote}}{}
+\IfFileExists{microtype.sty}{% use microtype if available
+  \usepackage[]{microtype}
+  \UseMicrotypeSet[protrusion]{basicmath} % disable protrusion for tt fonts
+}{}
+\makeatletter
+\@ifundefined{KOMAClassName}{% if non-KOMA class
+  \IfFileExists{parskip.sty}{%
+    \usepackage{parskip}
+  }{% else
+    \setlength{\parindent}{0pt}
+    \setlength{\parskip}{6pt plus 2pt minus 1pt}}
+}{% if KOMA class
+  \KOMAoptions{parskip=half}}
+\makeatother
+\ifLuaTeX
+\usepackage[bidi=basic,shorthands=off,provide=*]{babel}
+\else
+\usepackage[bidi=default,shorthands=off,provide=*]{babel}
+\fi
+\ifPDFTeX
+\else
+\babelfont{rm}[]{Liberation Serif}
+\fi
+\ifLuaTeX
+  \usepackage{selnolig} % disable illegal ligatures
+\fi
+\setlength{\emergencystretch}{3em} % prevent overfull lines
+\providecommand{\tightlist}{%
+  \setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\usepackage{bookmark}
+\IfFileExists{xurl.sty}{\usepackage{xurl}}{} % add URL line breaks if available
+\urlstyle{same}
+% fallback for those not using the hyperref driver hyperxmp:
+\makeatletter
+\@ifundefined{xmpquote}{\newcommand{\xmpquote}[1]{#1}}{}
+\makeatother
+\hypersetup{
+  pdftitle={SMP и потоки ядра JOS},
+  pdflang={ru},
+  hidelinks,
+  pdfcreator={LaTeX via pandoc}}
+
+\title{SMP и потоки ядра JOS}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+
+Lab 6 загружает ядро через UEFI, выделяет физическую память и
+переключает потоки на одном CPU по прерываниям HPET. На этой базе
+планируем запустить JOS на двух или более x86-64 CPU и сохранить общее
+адресное пространство ядра. Потоки должны запускаться на свободных
+ядрах, мигрировать и поддерживать привязку к CPU.
+
+\section{Запуск CPU и
+прерывания}\label{ux437ux430ux43fux443ux441ux43a-cpu-ux438-ux43fux440ux435ux440ux44bux432ux430ux43dux438ux44f}
+
+Загрузочный процессор (BSP) получит список APIC ID из ACPI MADT. Для
+запуска остальных процессоров (AP) зарезервируем страницу ниже 1 МиБ под
+стартовый код. BSP передаст AP адрес общих таблиц страниц, вершину его
+стека и индекс CPU, затем отправит INIT/SIPI. Каждый AP перейдёт в
+64-битный режим, загрузит IDT и собственную TSS и отметится как готовый.
+
+На каждом CPU настроим периодический таймер Local APIC. Обработчик
+сохранит контекст прерванного потока, отправит EOI и вызовет
+планировщик. Прерывание для перепланирования (IPI) позволит запросить
+переключение на другом CPU, например при смене привязки работающего
+потока.
+
+\section{Выбор и переключение
+потоков}\label{ux432ux44bux431ux43eux440-ux438-ux43fux435ux440ux435ux43aux43bux44eux447ux435ux43dux438ux435-ux43fux43eux442ux43eux43aux43eux432}
+
+Общий массив \texttt{envs{[}{]}} будет хранить состояния потоков. Под
+одним спинлоком планировщик выберет готовый поток, разрешённый на
+текущем CPU, и отметит его выполняющимся. Бит \texttt{i} маски привязки
+будет соответствовать индексу \texttt{i} в массиве CPU. На время
+критической секции локальные прерывания будут отключены.
+
+У каждого потока будет собственный стек, а у каждого CPU --- стек для
+простоя. Сделать поток доступным другому CPU можно только после ухода со
+старого стека. Это правило также относится к пробуждению ожидающего в
+\texttt{join} потока. Слот завершившегося потока можно освободить после
+ухода с его стека.
+
+\clearpage
+\section{Роли и интерфейсы между
+ветками}\label{ux440ux43eux43bux438-ux438-ux438ux43dux442ux435ux440ux444ux435ux439ux441ux44b-ux43cux435ux436ux434ux443-ux432ux435ux442ux43aux430ux43cux438}
+
+\textbf{I1Va · \texttt{itask-cpu-timer}.} Настройка ACPI, запуск AP,
+состояние CPU, Local APIC и обработчики прерываний. Планируемый
+интерфейс для планировщика.
+
+\begin{itemize}
+\tightlist
+\item
+  \texttt{cpu\_self()} возвращает состояние текущего CPU.
+  \texttt{cpu\_index()} возвращает индекс для маски привязки,
+  \texttt{cpu\_present\_mask()} --- маску обнаруженных CPU.
+\item
+  \texttt{lapic\_send\_ipi(apic\_id,\ vector)} отправляет прерывание
+  конкретному CPU по аппаратному APIC ID.
+  \texttt{lapic\_send\_ipi\_all\_but\_self(vector)} отправляет его
+  остальным CPU. Для запроса перепланирования обе ветки используют
+  \texttt{T\_LAPIC\_RESCHED}.
+\item
+  \texttt{cpu\_bootstrap()} готовит состояние BSP.
+  \texttt{smp\_boot\_aps()} запускает AP и ждёт, пока каждый отметится
+  как готовый или истечёт таймаут.
+\end{itemize}
+
+\textbf{Ivan Lavrushchev · \texttt{itask-threads-sched}.} Выбор потока,
+переключение контекста и стека, миграция, API потоков и тесты.
+Планируемый интерфейс для загрузки, прерываний и кода потоков.
+
+\begin{itemize}
+\tightlist
+\item
+  \texttt{env\_init()} подготавливает таблицу потоков до запуска AP.
+\item
+  \texttt{sched\_yield()} принимает управление от готового AP или
+  обработчика прерывания с отключёнными локальными прерываниями. Если
+  есть текущий поток, его контекст уже сохранён в \texttt{env\_tf}.
+  Планировщик запускает поток или переводит CPU в простой.
+\item
+  \texttt{kthread\_create()} и \texttt{kthread\_create\_affinity()}
+  запускают функцию ядра со стандартной или заданной маской CPU.
+  \texttt{kthread\_setaffinity()} меняет маску во время работы потока.
+  \texttt{kthread\_exit()} сохраняет результат, а
+  \texttt{kthread\_join()} дожидается завершения и забирает результат.
+\end{itemize}
+
+\section{План
+проверки}\label{ux43fux43bux430ux43d-ux43fux440ux43eux432ux435ux440ux43aux438}
+
+В QEMU через штатный UEFI-путь Lab 6 проверим, что оба виртуальных CPU
+запускаются и каждый получает тики таймера. Два потока должны работать
+параллельно на разных CPU, а два потока на одном CPU --- получать время
+за счёт вытеснения. Проверим привязку, миграцию после смены маски,
+возврат значения через \texttt{join}, вложенный \texttt{join} и точность
+общего счётчика под спинлоком. Повторим прогон со включённым UBSAN.
+
+\end{document}
