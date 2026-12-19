@@ -182,10 +182,40 @@ rdmsr(uint32_t msr) {
 
 static inline void __attribute__((always_inline))
 wrmsr(uint32_t msr, uint64_t val) {
-    uint64_t rax = val & 0xFFFFFFFF, rdx = val >> 32;
-    asm volatile("rdmsr"
-                 : "=a"(rax), "=d"(rdx)
-                 : "c"(msr));
+    uint32_t rax = (uint32_t)(val & 0xFFFFFFFF);
+    uint32_t rdx = (uint32_t)(val >> 32);
+    asm volatile("wrmsr" ::"a"(rax), "d"(rdx), "c"(msr) : "memory");
+}
+
+static inline void __attribute__((always_inline))
+cli(void) {
+    asm volatile("cli" ::: "memory");
+}
+
+static inline void __attribute__((always_inline))
+sti(void) {
+    asm volatile("sti" ::: "memory");
+}
+
+static inline void __attribute__((always_inline))
+pause(void) {
+    asm volatile("pause" ::: "memory");
+}
+
+/* Atomically add to a memory location and return the new value. */
+static inline uint64_t __attribute__((always_inline))
+atomic_add64(volatile uint64_t *addr, uint64_t delta) {
+    return __atomic_add_fetch(addr, delta, __ATOMIC_SEQ_CST);
+}
+
+static inline uint32_t __attribute__((always_inline))
+atomic_add32(volatile uint32_t *addr, uint32_t delta) {
+    return __atomic_add_fetch(addr, delta, __ATOMIC_SEQ_CST);
+}
+
+static inline uint32_t __attribute__((always_inline))
+atomic_xchg32(volatile uint32_t *addr, uint32_t newval) {
+    return __atomic_exchange_n(addr, newval, __ATOMIC_SEQ_CST);
 }
 
 static inline void __attribute__((always_inline))
