@@ -82,7 +82,10 @@ list_init(struct List *list) {
  */
 inline static void __attribute__((always_inline))
 list_append(struct List *list, struct List *new) {
-    // LAB 6: Your code here
+    new->prev = list;
+    new->next = list->next;
+    list->next->prev = new;
+    list->next = new;
 }
 
 /*
@@ -91,8 +94,9 @@ list_append(struct List *list, struct List *new) {
  */
 inline static struct List *__attribute__((always_inline))
 list_del(struct List *list) {
-    // LAB 6: Your code here
-
+    list->prev->next = list->next;
+    list->next->prev = list->prev;
+    list_init(list);
     return list;
 }
 
@@ -169,13 +173,20 @@ free_desc_rec(struct Page *p) {
  */
 static struct Page *
 alloc_child(struct Page *parent, bool right) {
-    assert_physical(parent);
     assert(parent);
+    assert_physical(parent);
+    assert(parent->class > 0);
 
-    // LAB 6: Your code here
+    struct Page **child = right ? &parent->right : &parent->left;
+    assert(!*child);
 
-    struct Page *new = NULL;
-
+    struct Page *new = alloc_descriptor(parent->state);
+    new->parent = parent;
+    new->class = parent->class - 1;
+    new->addr = parent->addr;
+    if (right) new->addr += 1ULL << new->class;
+    new->refc = parent->refc != 0;
+    *child = new;
     return new;
 }
 
@@ -303,17 +314,34 @@ page_unref(struct Page *page) {
 
 static void
 attach_region(uintptr_t start, uintptr_t end, enum PageState type) {
+    if (start >= end) return;
+    assert(end <= CLASS_SIZE(MAX_CLASS));
+
     if (trace_memory_more)
         cprintf("Attaching memory region [%08lX, %08lX] with type %d\n", start, end - 1, type);
-    int class = 0, res = 0;
-
-    (void)class;
-    (void)res;
 
     start = ROUNDDOWN(start, CLASS_SIZE(0));
     end = ROUNDUP(end, CLASS_SIZE(0));
 
-    // LAB 6: Your code here
+    while (start < end) {
+        int class = 0;
+        while (class + 1 < MAX_CLASS &&
+               !(start & CLASS_MASK(class + 1)) &&
+               CLASS_SIZE(class + 1) <= end - start) {
+            class++;
+        }
+
+        if (type == ALLOCATABLE_NODE) {
+            while (class > 0) {
+                struct Page *page = page_lookup(NULL, start, class, PARTIAL_NODE, false);
+                if (!page || (!page->left && !page->right)) break;
+                class--;
+            }
+        }
+
+        page_lookup(NULL, start, class, type, true);
+        start += CLASS_SIZE(class);
+    }
 }
 
 /*
@@ -423,7 +451,19 @@ dump_virtual_tree(struct Page *node, int class) {
 
 void
 dump_memory_lists(void) {
-    // LAB 6: Your code here
+    cprintf("Free physical memory blocks:\n");
+    for (int class = 0; class < MAX_CLASS; class++) {
+        struct List *head = &free_classes[class];
+        if (list_empty(head)) continue;
+
+        cprintf("Class %d (%lu KiB):\n", class, (unsigned long)(CLASS_SIZE(class) / KB));
+        for (struct List *entry = head->next; entry != head; entry = entry->next) {
+            struct Page *page = (struct Page *)entry;
+            physaddr_t start = page2pa(page);
+            physaddr_t end = start + CLASS_SIZE(class);
+            cprintf("  [0x%016lx, 0x%016lx)\n", start, end);
+        }
+    }
 }
 
 
@@ -518,15 +558,8 @@ static void
 detect_memory(void) {
     size_t basemem, extmem;
 
-    /* Attach reserved regions */
-
-    /* Attach first page as reserved memory */
-    // LAB 6: Your code here
-
-    /* Attach kernel and old IO memory
-     * (from IOPHYSMEM to the physical address of end label. end points the the
-     *  end of kernel executable image.)*/
-    // LAB 6: Your code here
+    attach_region(0, PAGE_SIZE, RESERVED_NODE);
+    attach_region(IOPHYSMEM, PADDR(end), RESERVED_NODE);
 
     /* Detect memory via ether UEFI or CMOS */
     if (uefi_lp && uefi_lp->MemoryMap) {
@@ -549,12 +582,9 @@ detect_memory(void) {
                 type = RESERVED_NODE;
             }
 
-            max_memory_map_addr = MAX(start->NumberOfPages * EFI_PAGE_SIZE + start->PhysicalStart, max_memory_map_addr);
-
-            /* Attach memory described by memory map entry described by start
-             * of type type*/
-            // LAB 6: Your code here
-            (void)type;
+            physaddr_t region_end = start->PhysicalStart + start->NumberOfPages * EFI_PAGE_SIZE;
+            max_memory_map_addr = MAX(region_end, max_memory_map_addr);
+            attach_region(start->PhysicalStart, region_end, type);
 
             start = (void *)((uint8_t *)start + uefi_lp->MemoryMapDescriptorSize);
         }
@@ -596,7 +626,8 @@ static void
 init_allocator(void) {
     static struct Page initial_buffer[INIT_DESCR];
 
-    metaheaptop = KERN_HEAP_START + ROUNDUP(uefi_lp->FrameBufferSize, PAGE_SIZE);
+    if (uefi_lp)
+        metaheaptop = KERN_HEAP_START + ROUNDUP(uefi_lp->FrameBufferSize, PAGE_SIZE);
 
     /* Initialize lists */
     for (size_t i = 0; i < MAX_CLASS; i++)

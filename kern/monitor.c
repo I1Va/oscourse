@@ -48,7 +48,7 @@ static struct Command commands[] = {
         {"timer_start", "Start timer", mon_start},
         {"timer_stop", "Stop timer", mon_stop},
         {"timer_freq", "Measure TSC frequency in Hz", mon_frequency},
-        {"memory", "Display allocated memory pages", mon_memory},
+        {"memory", "Display free physical memory blocks", mon_memory},
 };
 #define NCOMMANDS (sizeof(commands) / sizeof(commands[0]))
 
@@ -126,10 +126,9 @@ mon_chatgpt(int argc, char **argv, struct Trapframe *tf) {
     return 0;
 }
 
-// LAB 6: Your code here
-/* Implement memory (mon_memory) commands. */
 int
 mon_memory(int argc, char **argv, struct Trapframe *tf) {
+    dump_memory_lists();
     return 0;
 }
 

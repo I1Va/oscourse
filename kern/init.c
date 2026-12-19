@@ -139,6 +139,8 @@ i386_init(void) {
     fb_init();
     if (trace_init) cprintf("Framebuffer initialised\n");
 
+    trap_init();
+
     /* User environment initialization functions */
     env_init();
 
@@ -146,7 +148,7 @@ i386_init(void) {
     timers_schedule("hpet0");
 
 #ifdef CONFIG_KSPACE
-#if LAB != 5
+#if LAB != 5 && LAB != 6
     /* Touch all you want */
     ENV_CREATE_KERNEL_TYPE(prog_test1);
     ENV_CREATE_KERNEL_TYPE(prog_test2);
