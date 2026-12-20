@@ -40,6 +40,13 @@
 #define IRQ_IDE      14
 #define IRQ_ERROR    19
 
+/* Vectors used by the local APIC.  They intentionally do not overlap the
+ * legacy PIC vectors: the PIC is masked and the kernel uses LAPIC timers and
+ * IPIs for scheduling. */
+#define T_LAPIC_TIMER    32
+#define T_LAPIC_RESCHED  33
+#define T_LAPIC_SPURIOUS 255
+
 #define UTRAP_RSP 152
 #define UTRAP_RIP 136
 
