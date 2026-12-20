@@ -285,22 +285,24 @@ $(JOS_ESP)/EFI/BOOT/$(JOS_BOOTER): $(JOS_LOADER)
 
 pre-qemu: .gdbinit
 
-qemu: $(IMAGES) pre-qemu
+qemu-images: $(IMAGES)
+
+qemu: qemu-images pre-qemu
 	$(QEMU) $(QEMUOPTS)
 
-qemu-nox: $(IMAGES) pre-qemu
+qemu-nox: qemu-images pre-qemu
 	@echo "***"
 	@echo "*** Use Ctrl-a x to exit qemu"
 	@echo "***"
 	$(QEMU) -display none $(QEMUOPTS)
 
-qemu-gdb: $(IMAGES) pre-qemu
+qemu-gdb: qemu-images pre-qemu
 	@echo "***"
 	@echo "*** Now run 'gdb'." 1>&2
 	@echo "***"
 	$(QEMU) $(QEMUOPTS) -S
 
-qemu-nox-gdb: $(IMAGES) pre-qemu
+qemu-nox-gdb: qemu-images pre-qemu
 	@echo "***"
 	@echo "*** Now run 'gdb'." 1>&2
 	@echo "***"
@@ -371,4 +373,4 @@ $(OBJDIR)/.deps: $(foreach dir, $(OBJDIRS), $(wildcard $(OBJDIR)/$(dir)/*.d))
 always:
 	@:
 
-.PHONY: all always clean realclean distclean grade
+.PHONY: all always clean realclean distclean grade qemu-images
