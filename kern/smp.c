@@ -13,18 +13,15 @@
 
 #define IA32_GS_BASE 0xC0000101u
 
-/* Fixed layout of the parameter block inside the trampoline page; it must
- * match the .org directives in aptramp.S. */
 struct ApBootParams {
-    uint64_t pml4_phys; /* 0xF00 */
-    uint64_t stack_top; /* 0xF08 */
-    uint32_t index;     /* 0xF10 */
-    uint32_t reserved;  /* 0xF14 */
+    uint64_t pml4_phys;
+    uint64_t stack_top;
+    uint32_t index;
+    uint32_t reserved;
 };
 
 #define AP_PARAMS_ADDR (AP_TRAMPOLINE_ADDR + 0xF00)
 
-/* Per-CPU state shared by the scheduler, trap handler and monitor. */
 struct Cpu cpus[NCPU];
 uint32_t ncpu;
 uint32_t ncpu_online;
@@ -49,7 +46,6 @@ cpu_bootstrap(void) {
     cpu->sched_cursor = 0;
     ncpu_online = 1;
 
-    /* %gs:0 is the only fast per-CPU pointer in this kernel. */
     wrmsr(IA32_GS_BASE, (uint64_t)(uintptr_t)cpu);
     cprintf("SMP: BSP CPU 0, APIC ID %u\n", cpu->lapic_id);
 }
@@ -104,8 +100,6 @@ smp_boot_aps(void) {
         return;
     }
 
-    /* The trampoline is position-dependent: it is written for the low
-     * identity address AP_TRAMPOLINE_ADDR and copied there verbatim. */
     memset((void *)(uintptr_t)AP_TRAMPOLINE_ADDR, 0, AP_TRAMPOLINE_SIZE);
     size_t tramp_size = (size_t)(__ap_tramp_end - __ap_tramp_start);
     assert(tramp_size <= AP_TRAMPOLINE_SIZE);

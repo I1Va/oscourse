@@ -9,8 +9,6 @@
 #include <kern/sched.h>
 #include <kern/smptest.h>
 
-/* Long enough for slow TCG runs, short enough that a broken barrier does not
- * hang the test forever.  The TSC is synchronised across vCPUs by QEMU. */
 #define TEST_TIMEOUT_TSC (30ULL * 1000 * 1000 * 1000)
 
 static int checks;
@@ -33,7 +31,6 @@ wait_mask(volatile uint32_t *mask, uint32_t want, uint64_t timeout) {
     return true;
 }
 
-/* A reusable two-party barrier with a timeout. */
 static volatile uint32_t barrier_count;
 static volatile uint32_t barrier_generation;
 
@@ -111,8 +108,6 @@ parallel_worker(void *arg) {
     if (!ctx->barrier_ok) return NULL;
 
     __atomic_fetch_or(&ctx->cpu_mask, 1u << cpu_index(), __ATOMIC_RELAXED);
-    /* Stay in the critical window long enough for the other CPU to observe
-     * that both workers are running concurrently. */
     for (volatile uint32_t i = 0; i < 2000000; i++) pause();
     return NULL;
 }

@@ -24,7 +24,6 @@ struct Env *envs = env_array;
 struct Env *envs = NULL;
 #endif
 
-/* Free environment list (linked by Env->env_link) */
 static struct Env *env_free_list;
 
 /* NOTE: Should be at least LOGNENV */
@@ -33,9 +32,6 @@ static struct Env *env_free_list;
 _Static_assert(sizeof(struct PushRegs) == 120, "Trapframe register block");
 _Static_assert(sizeof(struct Trapframe) == 192, "Trapframe must not overlap Env fields");
 
-/* Debug invariant: the free list must be acyclic and contain exactly the Env
- * slots whose status is ENV_FREE.  A violation points at a double free, a
- * stale link or memory corruption of the envs[] array. */
 static void
 env_validate_free_list(void) {
     uint32_t listed = 0;
@@ -53,12 +49,6 @@ env_validate_free_list(void) {
         panic("env free list has %u entries but %u FREE slots", listed, free_slots);
 }
 
-/* Converts an envid to an env pointer.
- *
- * Callers must either hold env_lock or know that the target cannot be freed
- * concurrently (environment creation during boot).  kthread_join() calls it
- * with env_lock held.
- */
 int
 envid2env(envid_t envid, struct Env **env_store, bool need_check_perm) {
     struct Env *env;
@@ -85,7 +75,6 @@ envid2env(envid_t envid, struct Env **env_store, bool need_check_perm) {
     return 0;
 }
 
-/* Mark all environments as free and build the free list. */
 void
 env_init(void) {
     if (envs == NULL) panic("envs == NULL");
@@ -108,7 +97,6 @@ env_init(void) {
     }
 }
 
-/* Allocate a new environment.  The caller holds env_lock. */
 int
 env_alloc_locked(struct Env **newenv_store, envid_t parent_id, enum EnvType type) {
     struct Env *env;
@@ -149,9 +137,6 @@ env_alloc_locked(struct Env **newenv_store, envid_t parent_id, enum EnvType type
     env->env_tf.tf_ss = GD_KD;
     env->env_tf.tf_cs = GD_KT;
 
-    /* Each Env slot has a fixed private stack in the kernel image.  The
-     * index is stable for the lifetime of the slot, so the address of a
-     * saved stack does not change when an env is recycled. */
     env->env_tf.tf_rsp = env_stack_top(env->env_id);
 #else
     env->env_tf.tf_ds = GD_UD | 3;
@@ -222,8 +207,6 @@ bind_functions(struct Env *env, uint8_t *binary, size_t size, uintptr_t image_st
     return 0;
 }
 
-/* Load an ELF image into the environment.  Called during environment
- * creation, before the environment may be scheduled. */
 static int
 load_icode(struct Env *env, uint8_t *binary, size_t size) {
     if (binary == NULL) return -E_INVALID_EXE;
@@ -271,7 +254,6 @@ env_create(uint8_t *binary, size_t size, enum EnvType type) {
     spin_unlock_irqrestore(&env_lock, flags);
 }
 
-/* Free an environment.  The caller holds env_lock. */
 void
 env_free_locked(struct Env *env) {
     if (env->env_status == ENV_FREE)
@@ -295,10 +277,6 @@ env_free(struct Env *env) {
     spin_unlock_irqrestore(&env_lock, flags);
 }
 
-/* Destroy an environment.  Only the current environment may be destroyed in
- * this kernel: there is no code path that tears down another CPU's thread.
- * The slot is freed only after the scheduler has switched away from the
- * dying env's stack (see sched_after_switch()). */
 void
 env_destroy(struct Env *env) {
     if (env == NULL) return;
@@ -318,8 +296,6 @@ env_destroy(struct Env *env) {
 }
 
 #ifdef CONFIG_KSPACE
-/* Called by the sys_yield assembly stub.  It saves the caller's visible
- * context in curenv->env_tf and schedules another thread. */
 _Noreturn void
 csys_yield(uint64_t *saved_callee, uintptr_t rip, uintptr_t rsp) {
     if (!curenv) panic("csys_yield: curenv == NULL");
@@ -347,8 +323,6 @@ _Noreturn void
 csys_exit(void) {
     if (!curenv) panic("csys_exit: curenv == NULL");
     env_destroy(curenv);
-    /* env_destroy() only returns if the environment was not current; this
-     * path is defensive. */
     sched_yield();
 }
 #endif

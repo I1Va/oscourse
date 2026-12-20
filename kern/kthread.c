@@ -48,8 +48,6 @@ kthread_create_affinity(envid_t *tid, kthread_fn_t fn, void *arg,
     env->env_name = name;
     env->env_affinity = cpumask;
     env->env_tf.tf_rip = (uintptr_t)kthread_entry;
-    /* env_alloc() leaves rsp at the top of the private stack.  A C function
-     * expects the same layout as after a call instruction: rsp % 16 == 8. */
     env->env_tf.tf_rsp -= 8;
     env->env_tf.tf_rflags = FL_IF;
     env->env_status = ENV_RUNNABLE;
@@ -80,10 +78,6 @@ kthread_join(envid_t tid, void **retval) {
         }
 
         if (target->env_status == ENV_DYING) {
-            /* kthread_exit() marks the thread DYING before it switches away.
-             * The slot may only be recycled once the exiting CPU has left the
-             * thread's stack; sched_after_switch()/sched_idle_enter() set
-             * env_cpu to -1 at that point. */
             if (target->env_cpu >= 0) {
                 spin_unlock_irqrestore(&env_lock, flags);
                 sys_yield();
@@ -97,16 +91,11 @@ kthread_join(envid_t tid, void **retval) {
             return 0;
         }
 
-        /* Block until the target exits.  kthread_exit() scans for blocked
-         * joiners and makes them runnable again. */
         curenv->env_join_target = tid;
         curenv->env_status = ENV_NOT_RUNNABLE;
         spin_unlock_irqrestore(&env_lock, flags);
 
-        /* sys_yield() saves this thread's context, so that when it is woken
-         * up execution continues at the top of this loop. */
         sys_yield();
-        /* Woken up: re-check the target state. */
     }
 }
 
@@ -130,7 +119,6 @@ kthread_exit(void *retval) {
     }
     spin_unlock_irqrestore(&env_lock, flags);
 
-    /* Wake up an idle CPU so that the joiner is re-examined promptly. */
     sched_resched_all();
 
     cli();
@@ -198,7 +186,5 @@ kthread_self(void) {
 
 void
 kthread_yield(void) {
-    /* sys_yield() saves the caller's context; calling sched_yield() directly
-     * would resume this thread from a stale Trapframe. */
     sys_yield();
 }

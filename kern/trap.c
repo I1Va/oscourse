@@ -14,32 +14,20 @@
 #include <kern/smp.h>
 #include <kern/trap.h>
 
-/* One GDT for the whole machine.  The first seven entries are fixed; entries
- * after GD_TSS0 are two-descriptor TSS slots, one per CPU. */
 struct Segdesc32 gdt[2 * NCPU + 7] = {
-        /* 0x00 - unused (always faults) */
         SEG_NULL,
-        /* 0x08 - kernel code */
         [GD_KT >> 3] = SEG64(STA_X | STA_R, 0x0, 0xFFFFFFFF, 0),
-        /* 0x10 - kernel data */
         [GD_KD >> 3] = SEG64(STA_W, 0x0, 0xFFFFFFFF, 0),
-        /* 0x18 - kernel code, 32-bit compatibility (AP trampoline) */
         [GD_KT32 >> 3] = SEG32(STA_X | STA_R, 0x0, 0xFFFFFFFF, 0),
-        /* 0x20 - kernel data, 32-bit compatibility */
         [GD_KD32 >> 3] = SEG32(STA_W, 0x0, 0xFFFFFFFF, 0),
-        /* 0x28 - user code */
         [GD_UT >> 3] = SEG64(STA_X | STA_R, 0x0, 0xFFFFFFFF, 3),
-        /* 0x30 - user data */
         [GD_UD >> 3] = SEG64(STA_W, 0x0, 0xFFFFFFFF, 3),
-        /* 0x38 - first per-CPU TSS, initialised in trap_init_percpu() */
         [GD_TSS0 >> 3] = SEG_NULL,
         [(GD_TSS0 >> 3) + 1] = SEG_NULL,
 };
 
 struct Pseudodesc gdt_pd = {sizeof(gdt) - 1, (uint64_t)gdt};
 
-/* Interrupt descriptor table.  Shared by all CPUs; each CPU loads it with
- * lidt in trap_init_percpu(). */
 struct Gatedesc idt[256] = {{0}};
 struct Pseudodesc idt_pd = {sizeof(idt) - 1, (uint64_t)idt};
 
@@ -86,7 +74,6 @@ trap_init(void) {
     idt[T_LAPIC_RESCHED] = GATE(0, GD_KT, (uint64_t)(uintptr_t)isr_resched, 0);
     idt[T_LAPIC_SPURIOUS] = GATE(0, GD_KT, (uint64_t)(uintptr_t)isr_spurious, 0);
 
-    /* The BSP has already installed its GS base in cpu_bootstrap(). */
     trap_init_percpu();
 }
 
@@ -96,9 +83,6 @@ trap_init_percpu(void) {
 
     lgdt(&gdt_pd);
 
-    /* Reload the data segment registers from the new GDT and reload CS with a
-     * far return.  GS is deliberately left alone: its base lives in the
-     * IA32_GS_BASE MSR and must survive this reload. */
     asm volatile(
             "movw %%ax,%%ds\n\t"
             "movw %%ax,%%es\n\t"
@@ -113,8 +97,6 @@ trap_init_percpu(void) {
             "c"(GD_KT)
             : "cc", "memory");
 
-    /* The kernel never leaves ring 0 in KSPACE mode, so rsp0 is only a
-     * conventional value; IST entries stay zero (no IST gates are used). */
     cpu->tss.ts_rsp0 = KERN_STACK_TOP;
     cpu->tss.ts_ist1 = 0;
     cpu->tss.ts_ist2 = 0;
@@ -175,8 +157,6 @@ trap_dispatch(struct Trapframe *tf) {
         lapic_eoi();
         break;
     case T_LAPIC_SPURIOUS:
-        /* No EOI for a spurious interrupt.  Preempt anyway: the trap frame is
-         * valid and the scheduler may have work to do. */
         break;
     default:
         print_trapframe(tf);
@@ -184,8 +164,6 @@ trap_dispatch(struct Trapframe *tf) {
               trapname((int)tf->tf_trapno));
     }
 
-    /* In the kernel, an unhandled trap is fatal.  panic() also stops other
-     * CPUs the next time they take an interrupt. */
     if (curenv) curenv->env_tf = *tf;
     sched_yield();
 }
@@ -197,9 +175,6 @@ trap_entry(struct PushRegs *regs, uint64_t trapno, uint64_t err, uint64_t rip,
 
     if (panicstr) smp_stop_this_cpu();
 
-    /* A trap from a thread must land on that thread's private stack.  This
-     * catches a corrupted RSP before the handler itself faults and resets the
-     * machine. */
     if (curenv) {
         uintptr_t top = env_stack_top(curenv->env_id);
         uintptr_t bottom = top - PROG_STACK_SIZE;

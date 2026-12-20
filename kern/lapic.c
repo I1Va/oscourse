@@ -29,8 +29,8 @@
 #define LAPIC_LVT_PERIODIC     0x20000
 #define LAPIC_DCR_DIV16        0x03
 #define LAPIC_ICR_IDLE         0x1000
-#define LAPIC_ICR_INIT         0x4500 /* delivery mode INIT, level assert */
-#define LAPIC_ICR_STARTUP      0x600  /* delivery mode SIPI */
+#define LAPIC_ICR_INIT         0x4500
+#define LAPIC_ICR_STARTUP      0x600
 #define LAPIC_ICR_ALL_BUT_SELF 0xC0000
 
 #define PIC1_DATA 0x21
@@ -65,18 +65,14 @@ lapic_map(void) {
 
 static void
 pic_mask_all(void) {
-    /* The kernel uses the local APIC timer and IPIs; legacy PIC interrupts
-     * are not used.  Masking both 8259A controllers also prevents a pending
-     * PIC interrupt from being delivered as ExtINT to the BSP. */
     outb(PIC1_DATA, 0xFF);
     outb(PIC2_DATA, 0xFF);
 }
 
 void
 pit_udelay(uint32_t usec) {
-    /* Channel 2, mode 0 (interrupt on terminal count), binary, 1.19 MHz. */
     uint8_t old = inb(PIT_PORT_61);
-    outb(PIT_PORT_61, (uint8_t)((old & ~0x02) | 0x01)); /* gate on, speaker off */
+    outb(PIT_PORT_61, (uint8_t)((old & ~0x02) | 0x01));
 
     while (usec > 0) {
         uint32_t chunk = usec > 50000 ? 50000 : usec;
@@ -84,11 +80,10 @@ pit_udelay(uint32_t usec) {
         if (count == 0) count = 1;
         if (count > 0xFFFF) count = 0xFFFF;
 
-        outb(PIT_CMD, 0xB0); /* channel 2, lobyte/hibyte, mode 0 */
+        outb(PIT_CMD, 0xB0);
         outb(PIT_CH2, (uint8_t)(count & 0xFF));
         outb(PIT_CH2, (uint8_t)(count >> 8));
 
-        /* OUT goes high when the counter reaches zero. */
         while (!(inb(PIT_PORT_61) & 0x20)) pause();
         usec -= chunk;
     }
@@ -110,14 +105,14 @@ lapic_calibrate_timer(void) {
     uint32_t elapsed = start - end;
     if (elapsed < 1000) {
         lapic_timer_hz = 1000000;
-        lapic_timer_period = 10000; /* arbitrary but small */
+        lapic_timer_period = 10000;
         cprintf("LAPIC: timer calibration failed (elapsed=%u), using %u counts\n",
                 elapsed, lapic_timer_period);
         return;
     }
 
-    lapic_timer_hz = elapsed * 100; /* counts in 10 ms -> counts per second */
-    lapic_timer_period = elapsed;   /* counts per 10 ms */
+    lapic_timer_hz = elapsed * 100;
+    lapic_timer_period = elapsed;
     cprintf("LAPIC: timer %u Hz at divide 16, period %u counts (~10 ms)\n",
             lapic_timer_hz, lapic_timer_period);
 }
@@ -125,10 +120,9 @@ lapic_calibrate_timer(void) {
 static void
 lapic_common_init(void) {
     lapic_write(LAPIC_TPR, 0);
-    lapic_write(LAPIC_DFR, 0xFFFFFFFF); /* flat delivery */
+    lapic_write(LAPIC_DFR, 0xFFFFFFFF);
     lapic_write(LAPIC_LDR, 0x01000000);
 
-    /* Keep every local vector source quiet until it is configured. */
     lapic_write(LAPIC_LVT_LINT0, LAPIC_LVT_MASKED);
     lapic_write(LAPIC_LVT_LINT1, LAPIC_LVT_MASKED);
     lapic_write(LAPIC_LVT_THERMAL, LAPIC_LVT_MASKED);

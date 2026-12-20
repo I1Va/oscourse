@@ -202,7 +202,6 @@ pause(void) {
     asm volatile("pause" ::: "memory");
 }
 
-/* Atomically add to a memory location and return the new value. */
 static inline uint64_t __attribute__((always_inline))
 atomic_add64(volatile uint64_t *addr, uint64_t delta) {
     return __atomic_add_fetch(addr, delta, __ATOMIC_SEQ_CST);

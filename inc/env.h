@@ -30,9 +30,6 @@ typedef int32_t envid_t;
 #define NENV        (1 << LOG2NENV)
 #define ENVX(envid) ((envid) & (NENV - 1))
 
-/* Top of the private kernel thread stack owned by env slot `id`.  The slot
- * index is stable for the lifetime of the slot, so this address does not
- * change when an Env is recycled.  Must match env_alloc(). */
 extern uint8_t kernel_thread_stacks[NENV][PROG_STACK_SIZE];
 
 static inline uintptr_t
@@ -80,18 +77,14 @@ struct Env {
 
     /* Address space */
     struct AddressSpace address_space;
-    /* SMP scheduler state.  env_affinity is a bit mask of CPUs on which this
-     * environment may run; 0 is never produced (all CPUs is the default).
-     * env_cpu is the CPU currently running it, or -1 when it is not running.
-     * These fields are protected by the global env_lock. */
     uint32_t env_affinity;
     int32_t env_cpu;
-    envid_t env_join_target; /* envid this thread is blocked joining, or 0 */
-    void *env_exit_value;    /* value passed to kthread_exit() */
-    void *(*env_start_fn)(void *); /* kthread entry function, if any */
+    envid_t env_join_target;
+    void *env_exit_value;
+    void *(*env_start_fn)(void *);
     void *env_start_arg;
     const char *env_name;
-    bool env_reap_pending;   /* DYING env whose slot may be freed after switch */
+    bool env_reap_pending;
 };
 
 #endif /* !JOS_INC_ENV_H */

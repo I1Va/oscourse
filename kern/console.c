@@ -542,10 +542,6 @@ cons_putc(int c) {
     fb_putc(c);
 }
 
-/* Serialise complete cprintf() calls.  The lock lives here (not in
- * cputchar()) so that a line printed by one CPU is not interleaved with a
- * line from another CPU, while readline()/cputchar() remain usable before the
- * scheduler starts. */
 static struct spinlock console_lock = SPINLOCK_INITIALIZER("console");
 
 uint64_t
@@ -560,8 +556,6 @@ console_unlock_irqrestore(uint64_t flags) {
 
 void
 console_force_unlock(void) {
-    /* panic() runs on one CPU and must be able to print even if the lock was
-     * held by a CPU that is being stopped. */
     __atomic_store_n(&console_lock.locked, 0, __ATOMIC_RELEASE);
 }
 

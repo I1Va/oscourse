@@ -9,10 +9,8 @@
 
 .globl entry
 entry:
-    # Interrupts must stay off until the BSP has an IDT and a TSS.
     cli
 
-    # Set up the BSP boot stack.  APs get their stack from the trampoline.
     leaq bootstacktop(%rip), %rsp
     xor %ebp, %ebp
 
@@ -28,35 +26,25 @@ entry:
 
 #ifdef CONFIG_KSPACE
 
-/* Resume the saved Trapframe of `next` (rdi) after making `prev` (rsi)
- * runnable from the new stack.  See kern/sched.c for the protocol. */
 .globl env_pop_tf
 .type env_pop_tf, @function
 env_pop_tf:
-    movq %rdi, %rbx        # tf
-    movq %rsi, %rbp        # prev
+    movq %rdi, %rbx
+    movq %rsi, %rbp
 
-    # Switch to the new thread's stack first.  sched_after_switch() runs on it;
-    # the region below tf_rsp is dead (the thread's live registers are in tf).
-    # A thread preempted inside a leaf function may legally have rsp % 8 == 4
-    # (Clang uses sub rsp,4 for a lone 32-bit local), so align the C call
-    # explicitly and restore the exact tf_rsp afterwards.
     movq 176(%rbx), %r12
     movq %r12, %rsp
     andq $-16, %rsp
     movq %rbp, %rdi
     call sched_after_switch
 
-    # Build the return frame on the new stack:
-    #   [flags][return address] with rsp pointing at flags.
     movq 176(%rbx), %rsp
     subq $16, %rsp
-    movq 152(%rbx), %rax   # tf_rip
+    movq 152(%rbx), %rax
     movq %rax, 8(%rsp)
-    movq 168(%rbx), %rax   # tf_rflags
+    movq 168(%rbx), %rax
     movq %rax, (%rsp)
 
-    # Restore general registers.  rbx must be last because it holds `tf`.
     movq 0(%rbx), %r15
     movq 8(%rbx), %r14
     movq 16(%rbx), %r13
@@ -76,13 +64,6 @@ env_pop_tf:
     popfq
     ret
 
-/* void sys_yield(void)
- *
- * Save the callee-saved registers and the caller's return address/stack
- * pointer, then let C build curenv->env_tf and schedule.  When this thread is
- * resumed, env_pop_tf() returns directly to the instruction after the call to
- * sys_yield().
- */
 .globl sys_yield
 .type sys_yield, @function
 sys_yield:
@@ -93,10 +74,10 @@ sys_yield:
     pushq %r13
     pushq %r14
     pushq %r15
-    movq %rsp, %rdi          # saved callee-saved block
-    movq 48(%rsp), %rsi      # return address
-    leaq 56(%rsp), %rdx      # caller's rsp after the call
-    subq $8, %rsp            # 16-byte alignment at the call instruction
+    movq %rsp, %rdi
+    movq 48(%rsp), %rsi
+    leaq 56(%rsp), %rdx
+    subq $8, %rsp
     call csys_yield
 
 1:  cli
@@ -118,7 +99,6 @@ sys_exit:
 
 .data
 
-# Allocate the BSP boot stack forcing page alignment.
 .p2align PAGE_SHIFT
 .globl bootstack
 bootstack:

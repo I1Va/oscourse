@@ -120,9 +120,6 @@
 #define KERN_STACK_GAP     (8 * PAGE_SIZE)                                     /* size of a kernel stack guard */
 #define KERN_PF_STACK_TOP  (KERN_STACK_TOP - KERN_STACK_SIZE - KERN_STACK_GAP) /* size of page fault handler stack size */
 
-/* Real-mode page used to start application processors (SMP).
- * It lives below 1 MiB so that a freshly reset AP can jump to it through the
- * SIPI vector, and it is identity mapped by the bootstrap page tables. */
 #define AP_TRAMPOLINE_ADDR   0x7000
 #define AP_TRAMPOLINE_VECTOR (AP_TRAMPOLINE_ADDR >> 12)
 #define AP_TRAMPOLINE_SIZE   PAGE_SIZE

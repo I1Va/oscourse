@@ -1,16 +1,3 @@
-/* Trap entry stubs.
- *
- * Every stub normalizes the stack to
- *
- *     [vector][error][rip][cs][rflags]          (top to bottom)
- *
- * and then jumps to isr_common, which saves the general registers and calls
- * trap_entry().  trap_entry() builds a struct Trapframe in C; doing the frame
- * construction in C keeps the offsets in one place and avoids the fragile
- * "pop the hardware frame into globals" approach used by the uniprocessor
- * code (those globals cannot be shared by several CPUs).
- */
-
 #include <inc/mmu.h>
 #include <inc/memlayout.h>
 #include <inc/trap.h>
@@ -19,7 +6,6 @@
 .code64
 .text
 
-/* Exceptions 8, 10-14, 17, 21, 29 and 30 push an error code. */
 .macro ISR_NOERR num
 .globl isr\num
 .type isr\num, @function
@@ -70,7 +56,6 @@ ISR_ERR   29
 ISR_ERR   30
 ISR_NOERR 31
 
-/* Local APIC vectors. */
 .globl isr_timer
 .type isr_timer, @function
 isr_timer:
@@ -89,19 +74,12 @@ isr_resched:
 .type isr_spurious, @function
 isr_spurious:
     pushq $0
-    /* A register-clobbering push would corrupt the saved register set: the
-     * interrupted thread would resume with that register value.  Push the
-     * vector from memory instead. */
     pushq isr_spurious_vector(%rip)
     jmp isr_common
 
 isr_common:
-    /* Save all general registers; the layout matches struct PushRegs. */
     PUSHA
 
-    /* The normalization above leaves:
-     *   120(%rsp) trapno, 128(%rsp) error, 136(%rsp) rip,
-     *   144(%rsp) cs, 152(%rsp) rflags, 160(%rsp) rsp before the interrupt. */
     movq %rsp, %rdi
     movq 120(%rsp), %rsi
     movq 128(%rsp), %rdx
@@ -110,16 +88,11 @@ isr_common:
     movq 152(%rsp), %r9
     movq 160(%rsp), %rax
 
-    /* Align RSP for the C call: the interrupted thread may legally have an
-     * rsp that is only 4-byte aligned inside a leaf function (Clang allocates
-     * a lone 32-bit local with sub rsp,4).  The saved frame lives above this
-     * point and trap_entry never returns, so moving RSP down is safe. */
     andq $-16, %rsp
     subq $8, %rsp
     pushq %rax
     call trap_entry
 
-    /* trap_entry never returns; a halted loop is a safe fallback. */
 1:
     cli
     hlt

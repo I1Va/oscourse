@@ -1,23 +1,3 @@
-/* SMP scheduler.
- *
- * There is one global runnable set (the envs[] array).  Each CPU scans it
- * round-robin for the first ENV_RUNNABLE environment whose affinity mask
- * contains that CPU.  A runnable thread can therefore be picked up by any
- * allowed CPU; that is how load balancing and migration are implemented.
- *
- * Context-switch protocol:
- *   - sched_yield() runs with interrupts disabled and holds env_lock only while
- *     it inspects/modifies scheduler state.
- *   - The previous environment stays ENV_RUNNING until the new stack is
- *     installed: another CPU may not pick it up and reuse its kernel stack
- *     while this CPU is still executing on that stack.
- *   - env_pop_tf() switches RSP first and then calls sched_after_switch(),
- *     which makes the previous environment runnable from the safety of the
- *     new stack.
- *   - When nothing is runnable, the CPU switches to its private idle stack
- *     before enabling interrupts and halting.
- */
-
 #include <inc/assert.h>
 #include <inc/memlayout.h>
 #include <inc/stdio.h>
@@ -46,11 +26,6 @@ pick_next(struct Cpu *cpu) {
     return NULL;
 }
 
-/* Every kernel thread owns a PROG_STACK_SIZE region below
- * kernel_thread_stacks; the index in env_id selects it.  A saved RSP outside
- * that range means the Trapframe was corrupted (or a stack was reused while
- * still live), and resuming it would fault with a bad stack and turn into a
- * triple fault.  Fail loudly instead. */
 static void
 sched_validate_tf(const struct Env *env) {
     uintptr_t top = env_stack_top(env->env_id);
@@ -69,14 +44,10 @@ void
 sched_after_switch(struct Env *prev) {
     if (!prev) return;
 
-    /* Interrupts are still disabled here (env_pop_tf restores them only when
-     * it returns to the new thread), so a plain spinlock is enough. */
     spin_lock(&env_lock);
     if (prev->env_status == ENV_RUNNING) {
         prev->env_status = ENV_RUNNABLE;
     } else if (prev->env_status == ENV_DYING) {
-        /* The previous thread's stack is no longer in use.  This is the point
-         * at which it becomes safe to recycle its slot. */
         prev->env_cpu = -1;
         if (prev->env_reap_pending) env_free_locked(prev);
     }
@@ -96,15 +67,10 @@ sched_idle(void) {
         asm volatile("hlt" ::: "memory");
         cli();
 
-        /* The timer interrupt normally performs the reschedule before hlt
-         * returns; this call covers spurious wakeups. */
         sched_yield();
     }
 }
 
-/* Entered from switch_to_idle() after RSP has been moved to the private idle
- * stack.  Only now is it safe to make the previous environment runnable: its
- * kernel stack is no longer in use by this CPU. */
 _Noreturn void
 sched_idle_enter(struct Env *prev) {
     if (prev) {
@@ -125,8 +91,6 @@ switch_to_idle(struct Env *prev) {
     struct Cpu *cpu = cpu_self();
     uintptr_t stack_top = (uintptr_t)cpu->idle_stack + sizeof(cpu->idle_stack);
 
-    /* From this point on no stack frame of the previous context is used.
-     * sched_idle_enter() runs on the idle stack and publishes prev. */
     asm volatile("movq %0, %%rsp\n\tmovq %1, %%rdi\n\tcall sched_idle_enter" ::"r"(
                          stack_top),
                  "r"(prev)
@@ -146,9 +110,6 @@ sched_yield(void) {
     next = pick_next(cpu);
 
     if (next == NULL) {
-        /* Keep prev ENV_RUNNING until sched_idle_enter() has switched to the
-         * idle stack; otherwise another CPU could resume it on a stack this
-         * CPU is still using. */
         cpu->cur_env = NULL;
         spin_unlock(&env_lock);
         switch_to_idle(prev);
@@ -161,8 +122,6 @@ sched_yield(void) {
 
     sched_validate_tf(next);
 
-    /* If the same thread continues (e.g. it is the only runnable one), there is
-     * no previous environment to wake up. */
     struct Env *previous = (next == prev) ? NULL : prev;
 
     spin_unlock(&env_lock);

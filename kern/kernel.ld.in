@@ -24,8 +24,6 @@ SECTIONS
   .text : AT(@KERNPHYSSTART@) {
     __text_start = .;
     *(EXCLUDE_FILE(*obj/kern/bootstrap.o) .ltext .text .stub .ltext.* .text.* .gnu.linkonce.t.*)
-    /* AP startup trampoline: linked in the kernel image, copied to low
-     * memory by smp_boot_aps(). */
     . = ALIGN(16);
     *(.ap_tramp)
     . = ALIGN(8);

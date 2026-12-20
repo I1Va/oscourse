@@ -68,10 +68,6 @@ acpi_checksum_ok(const void *base, size_t len) {
     return sum == 0;
 }
 
-/* ACPI tables are only guaranteed to be byte-addressable; QEMU in particular
- * may place the RSDT/XSDT at addresses that are not 4- or 8-byte aligned.
- * memcpy keeps the compiler from emitting (and UBSAN from reporting) an
- * unaligned typed load. */
 static uint32_t
 acpi_read_u32(const void *p) {
     uint32_t value;
@@ -153,8 +149,6 @@ acpi_add_cpu(uint32_t apic_id) {
 
 static void
 acpi_sort_aps(uint32_t bsp_index) {
-    /* Keep the BSP at index 0 and order the remaining APIC IDs ascending.
-     * A stable order makes boot logs and test output deterministic. */
     uint32_t bsp = acpi_lapic_ids[bsp_index];
     acpi_lapic_ids[bsp_index] = acpi_lapic_ids[0];
     acpi_lapic_ids[0] = bsp;
@@ -207,7 +201,6 @@ acpi_parse_madt(const struct acpi_madt *madt) {
         acpi_add_cpu(bsp_id);
         bsp_index = 0;
     } else if (bsp_index == UINT32_MAX) {
-        /* Firmware sometimes omits the BSP.  Put it in front. */
         cprintf("ACPI: BSP APIC ID %u is missing from MADT, adding it\n", bsp_id);
         if (acpi_ncpu >= NCPU) acpi_ncpu = NCPU - 1;
         for (uint32_t i = acpi_ncpu; i > 0; i--) acpi_lapic_ids[i] = acpi_lapic_ids[i - 1];
