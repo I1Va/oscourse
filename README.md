@@ -27,3 +27,16 @@ TODO
       regions to canonical upper part of address space
       (this requires copyin/copyout functions because
        ASAN should never touch user-space memory)
+
+## Run JOS SMP
+
+From the repository root, run the UEFI self-tests with Clang, LLD, and
+`qemu-system-x86_64` installed. The runner uses OVMF and the Lab 6 JOS loader.
+
+```sh
+scripts/run_smp_tests.sh --smp 2 --qemu-exit
+scripts/run_smp_tests.sh --smp 4 --ubsan --qemu-exit
+```
+
+Both runs should report `PASS (13/13 checks passed)`.
+See the [design](docs/itask/SMP_DESIGN.pdf) and [test instructions](docs/itask/TESTING.md).
