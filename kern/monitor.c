@@ -9,6 +9,7 @@
 #include <inc/x86.h>
 
 #include <kern/console.h>
+#include <kern/cpu.h>
 #include <kern/monitor.h>
 #include <kern/kclock.h>
 #include <kern/kdebug.h>
@@ -32,6 +33,9 @@ int mon_stop(int argc, char **argv, struct Trapframe *tf);
 int mon_frequency(int argc, char **argv, struct Trapframe *tf);
 int mon_memory(int argc, char **argv, struct Trapframe *tf);
 
+int mon_cpus(int argc, char **argv, struct Trapframe *tf);
+int mon_threads(int argc, char **argv, struct Trapframe *tf);
+
 struct Command {
     const char *name;
     const char *desc;
@@ -48,6 +52,8 @@ static struct Command commands[] = {
         {"timer_start", "Start timer", mon_start},
         {"timer_stop", "Stop timer", mon_stop},
         {"timer_freq", "Measure TSC frequency in Hz", mon_frequency},
+        {"cpus", "Display per-CPU state", mon_cpus},
+        {"threads", "Display environment/thread table", mon_threads},
         {"memory", "Display free physical memory blocks", mon_memory},
 };
 #define NCOMMANDS (sizeof(commands) / sizeof(commands[0]))
@@ -151,6 +157,45 @@ mon_dumpcmos(int argc, char **argv, struct Trapframe *tf) {
     cprintf("\n");
     return 0;
 }
+
+int
+mon_cpus(int argc, char **argv, struct Trapframe *tf) {
+    (void)argc;
+    (void)argv;
+    (void)tf;
+
+    cprintf("CPU  APIC  online  ticks  current\n");
+    for (uint32_t i = 0; i < ncpu; i++) {
+        struct Env *env = __atomic_load_n(&cpus[i].cur_env, __ATOMIC_RELAXED);
+        cprintf(" %u   %-4u  %u       %u     ", i, cpus[i].lapic_id,
+                cpus[i].online, cpus[i].ticks);
+        if (env)
+            cprintf("%08x %s\n", env->env_id, env->env_name ? env->env_name : "env");
+        else
+            cprintf("-\n");
+    }
+    return 0;
+}
+
+int
+mon_threads(int argc, char **argv, struct Trapframe *tf) {
+    static const char *const states[] = {"FREE", "DYING", "RUNNABLE", "RUNNING",
+                                         "NOT_RUNNABLE"};
+    (void)argc;
+    (void)argv;
+    (void)tf;
+
+    cprintf("env        state        cpu  affinity  runs  name\n");
+    for (uint32_t i = 0; i < NENV; i++) {
+        struct Env *env = &envs[i];
+        if (env->env_status == ENV_FREE) continue;
+        cprintf("%08x   %-12s %2d   0x%02x      %u     %s\n", env->env_id,
+                states[env->env_status], env->env_cpu, env->env_affinity,
+                env->env_runs, env->env_name ? env->env_name : "");
+    }
+    return 0;
+}
+
 
 /* Kernel monitor command interpreter */
 
