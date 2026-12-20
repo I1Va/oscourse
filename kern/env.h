@@ -5,23 +5,40 @@
 
 #include <inc/env.h>
 
-#define NCPU 1
+#include <kern/cpu.h>
+#include <kern/spinlock.h>
 
 /* All environments */
 extern struct Env *envs;
-/* Currently active environment */
-extern struct Env *curenv;
 extern struct Segdesc32 gdt[];
 
+/* Global lock protecting the envs[] array and every scheduler field in
+ * struct Env.  Scheduler entry points take it with interrupts disabled. */
+extern struct spinlock env_lock;
+
 void env_init(void);
+
+/* env_alloc()/env_free() take env_lock themselves; the _locked variants
+ * expect the caller to hold it. */
 int env_alloc(struct Env **penv, envid_t parent_id, enum EnvType type);
+int env_alloc_locked(struct Env **penv, envid_t parent_id, enum EnvType type);
 void env_free(struct Env *env);
+void env_free_locked(struct Env *env);
 void env_create(uint8_t *binary, size_t size, enum EnvType type);
 void env_destroy(struct Env *env);
 
 int envid2env(envid_t envid, struct Env **env_store, bool checkperm);
-_Noreturn void env_run(struct Env *e);
-_Noreturn void env_pop_tf(struct Trapframe *tf);
+
+/* Resume the saved Trapframe of `next`.  `prev` is the environment that was
+ * running on this CPU before the switch (or NULL when coming from idle); it is
+ * made runnable again only after the stack has been switched, which is what
+ * makes preemptive migration safe.  Implemented in entry.S. */
+_Noreturn void env_pop_tf(struct Trapframe *tf, struct Env *prev);
+
+/* sys_yield()/sys_exit() support.  csys_yield fills curenv->env_tf from the
+ * callee-saved registers saved by the assembly stub and schedules. */
+_Noreturn void csys_yield(uint64_t *saved_callee, uintptr_t rip, uintptr_t rsp);
+_Noreturn void csys_exit(void);
 
 #ifdef CONFIG_KSPACE
 extern void sys_exit(void);

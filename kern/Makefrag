@@ -35,7 +35,13 @@ KERN_SRCFILES := kern/bootstrap.S \
 			kern/tsc.c \
 			kern/uefi.c \
 			kern/uefiasm.S \
-			kern/spinlock.c
+			kern/spinlock.c \
+			kern/acpi.c \
+			kern/lapic.c \
+			kern/smp.c \
+			kern/aptramp.S \
+			kern/kthread.c \
+			kern/smptest.c
 
 ifeq ($(CONFIG_KSPACE),y)
 KERN_SRCFILES += kern/alloc.c

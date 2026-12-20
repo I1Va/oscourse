@@ -6,6 +6,10 @@
 #include <inc/uefi.h>
 #include <inc/memlayout.h>
 
+#include <kern/acpi.h>
+#include <kern/lapic.h>
+#include <kern/smp.h>
+#include <kern/smptest.h>
 #include <kern/monitor.h>
 #include <kern/tsc.h>
 #include <kern/console.h>
@@ -142,30 +146,28 @@ i386_init(void) {
 
     init_memory();
 
-    pic_init();
-    timers_init();
+    if (uefi_lp->ACPIRoot) timers_init();
 
     /* Framebuffer init should be done after memory init */
     fb_init();
     if (trace_init) cprintf("Framebuffer initialised\n");
 
+    acpi_init();
+    cpu_bootstrap();
     trap_init();
+    lapic_init_bsp();
 
     /* User environment initialization functions */
     env_init();
 
-    /* Choose the timer used for scheduling: hpet or pit */
-    timers_schedule("hpet0");
+    smp_boot_aps();
 
 #ifdef CONFIG_KSPACE
-#if LAB != 5 && LAB != 6
+#if defined(SMP_LEGACY_ENVS) && SMP_LEGACY_ENVS
     /* Touch all you want */
     ENV_CREATE_KERNEL_TYPE(prog_test1);
     ENV_CREATE_KERNEL_TYPE(prog_test2);
     ENV_CREATE_KERNEL_TYPE(prog_test3);
-    ENV_CREATE_KERNEL_TYPE(prog_test4);
-    ENV_CREATE_KERNEL_TYPE(prog_test5);
-    ENV_CREATE_KERNEL_TYPE(prog_test6);
 #endif
 #else
 
@@ -183,6 +185,7 @@ i386_init(void) {
 #endif
 
     /* Schedule and run the first user environment! */
+    smptest_start();
     sched_yield();
 }
 
@@ -201,6 +204,8 @@ _panic(const char *file, int line, const char *fmt, ...) {
 
     /* Be extra sure that the machine is in as reasonable state */
     asm volatile("cli; cld");
+
+    console_force_unlock();
 
     va_start(ap, fmt);
     cprintf("kernel panic at %s:%d: ", file, line);

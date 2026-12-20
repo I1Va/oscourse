@@ -28,14 +28,14 @@
 #define trace_pagefaults 0
 #endif
 
-#if LAB == 9 || LAB == 8 || LAB == 3
+#if LAB == 9 || LAB == 8
 #undef trace_envs
 #define trace_envs 1
 #elif !defined(trace_envs)
 #define trace_envs 0
 #endif
 
-#if LAB == 4 || LAB == 3
+#if LAB == 4
 #undef trace_envs_more
 #define trace_envs_more 1
 #elif !defined(trace_envs_more)
